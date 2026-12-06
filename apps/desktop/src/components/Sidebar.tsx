@@ -90,7 +90,7 @@ interface NavItemProps {
 function NavItem({ icon, color, active, onClick, trailing, children }: NavItemProps) {
   // A project row is a card tinted in its colour, a little brighter on hover and when open.
   const tinted = color
-    ? ({ "--row": tint(color, active ? 30 : 14), "--row-hover": tint(color, 24) } as CSSProperties)
+    ? ({ "--row": tint(color, active ? 18 : 8), "--row-hover": tint(color, 14) } as CSSProperties)
     : undefined;
   return (
     <button
