@@ -1,0 +1,13 @@
+{
+  "name": "learnshell",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @learnshell/desktop tauri dev",
+    "build": "pnpm --filter @learnshell/desktop tauri build",
+    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm --filter @learnshell/desktop typecheck"
+  }
+}
