@@ -1,7 +1,7 @@
 // The chats' messages and replies in progress, kept outside the screens so a reply keeps arriving
 // while the learner looks at something else.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { chatMessages, sendChat, type AgentId, type ChatMessage } from "./commands";
+import { chatMessages, sendChat, type AgentId, type Attachment, type ChatMessage } from "./commands";
 
 export interface ChatState {
   /** `null` until loaded. */
@@ -56,7 +56,7 @@ export function useChat(project: string | null) {
   }, [project]);
 
   const send = useCallback(
-    async (text: string, agent: AgentId, model: string) => {
+    async (text: string, files: Attachment[], agent: AgentId, model: string) => {
       const mine: ChatMessage = {
         id: `pending-${Date.now()}`,
         projectId: project,
@@ -64,12 +64,14 @@ export function useChat(project: string | null) {
         text,
         agent: "",
         model: "",
+        files: files.map((file) => file.name),
         createdAt: new Date().toISOString(),
       };
       const before = chats.get(keyOf(project))?.messages ?? [];
       change(project, { messages: [...before, mine], reply: "", error: null });
       try {
-        const answer = await sendChat(project, text, agent, model, (piece) =>
+        const paths = files.map((file) => file.path);
+        const answer = await sendChat(project, text, paths, agent, model, (piece) =>
           change(project, { reply: (chats.get(keyOf(project))?.reply ?? "") + piece }),
         );
         change(project, { messages: [...(chats.get(keyOf(project))?.messages ?? []), answer], reply: null });

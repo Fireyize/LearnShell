@@ -51,28 +51,53 @@ export interface ChatMessage {
   /** Which agent and model wrote an agent's message. */
   agent: string;
   model: string;
+  /** The names of the files the learner attached. */
+  files: string[];
   createdAt: string;
 }
 
 /** One chat's messages, oldest first. No project means the general chat. */
-export function chatMessages(project: string | null): Promise<ChatMessage[]> {
-  return invoke("chat_messages", { project });
+export async function chatMessages(project: string | null): Promise<ChatMessage[]> {
+  const messages = await invoke<ChatMessage[]>("chat_messages", { project });
+  // A server from before files were stored leaves them out.
+  return messages.map((message) => ({ ...message, files: message.files ?? [] }));
+}
+
+export interface Attachment {
+  /** Where the file is on this computer. */
+  path: string;
+  name: string;
+  /** Why it can't be attached. */
+  problem: string | null;
+}
+
+/** Checks files dropped on a chat before they're sent. */
+export function checkAttachments(paths: string[]): Promise<Attachment[]> {
+  return invoke("check_attachments", { paths });
+}
+
+/** Keeps a pasted file until it's sent; resolves to where it waits. */
+export async function pasteAttachment(file: File): Promise<string> {
+  return invoke("paste_attachment", new Uint8Array(await file.arrayBuffer()), {
+    headers: { "file-name": encodeURIComponent(file.name) },
+  });
 }
 
 /**
- * Saves the message and lets the agent answer it on this computer. `onText` gets each piece of the
- * answer as it arrives; resolves to the saved answer.
+ * Saves the message with its files (paths on this computer) and lets the agent answer it on this
+ * computer. `onText` gets each piece of the answer as it arrives; resolves to the saved answer.
  */
 export function sendChat(
   project: string | null,
   text: string,
+  files: string[],
   agent: AgentId,
   model: string,
   onText: (piece: string) => void,
 ): Promise<ChatMessage> {
   const channel = new Channel<string>();
   channel.onmessage = onText;
-  return invoke("chat_send", { project, text, agent, model, onText: channel });
+  return invoke("chat_send", { project, text, files, agent, model, onText: channel });
 }
 
 /** Sends a request to the LearnShell API, wherever the data lives. `path` is below `/api`, like `/projects`. */

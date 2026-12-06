@@ -16,6 +16,9 @@ const ID_MAX: usize = 100;
 /// Long enough for any reply an agent writes in a chat.
 const TEXT_MAX: usize = 200_000;
 const NAME_MAX: usize = 100;
+/// Enough files for one message, each with a name a file system takes.
+const FILES_MAX: usize = 20;
+const FILE_NAME_MAX: usize = 255;
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +45,10 @@ pub(super) struct MessageInput {
     agent: String,
     #[serde(default)]
     model: String,
+    /// The names of the files the learner attached.
+    #[serde(default)]
+    #[sqlx(json)]
+    files: Vec<String>,
 }
 
 impl MessageInput {
@@ -53,12 +60,35 @@ impl MessageInput {
             .project_id
             .map(|id| required("projectId", &id, ID_MAX))
             .transpose()?;
+        if self.files.len() > FILES_MAX {
+            return Err(ApiError::invalid(format!(
+                "a message takes at most {FILES_MAX} files"
+            )));
+        }
+        let files = self
+            .files
+            .iter()
+            .map(|name| {
+                let name = required("file name", name, FILE_NAME_MAX)?;
+                if name.contains(['/', '\\']) {
+                    return Err(ApiError::invalid("a file name can't contain a slash"));
+                }
+                Ok(name)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Files alone are a message too.
+        let text = if files.is_empty() {
+            required("text", &self.text, TEXT_MAX)?
+        } else {
+            optional("text", &self.text, TEXT_MAX)?
+        };
         Ok(Self {
             project_id,
             author: self.author,
-            text: required("text", &self.text, TEXT_MAX)?,
+            text,
             agent: optional("agent", &self.agent, NAME_MAX)?,
             model: optional("model", &self.model, NAME_MAX)?,
+            files,
         })
     }
 }
@@ -79,7 +109,7 @@ async fn list(
     Query(chat): Query<Chat>,
 ) -> Result<Json<Vec<Message>>, ApiError> {
     let messages = sqlx::query_as(
-        "SELECT id, project_id, author, text, agent, model, created_at FROM messages
+        "SELECT id, project_id, author, text, agent, model, files, created_at FROM messages
          WHERE project_id IS ?1 ORDER BY created_at, id",
     )
     .bind(chat.project)
@@ -126,9 +156,9 @@ async fn insert<'c>(
     created_at: Option<String>,
 ) -> Result<Message, ApiError> {
     sqlx::query_as(
-        "INSERT INTO messages (id, project_id, author, text, agent, model, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
-         RETURNING id, project_id, author, text, agent, model, created_at",
+        "INSERT INTO messages (id, project_id, author, text, agent, model, files, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
+         RETURNING id, project_id, author, text, agent, model, files, created_at",
     )
     .bind(id)
     .bind(input.project_id)
@@ -136,6 +166,7 @@ async fn insert<'c>(
     .bind(input.text)
     .bind(input.agent)
     .bind(input.model)
+    .bind(sqlx::types::Json(input.files))
     .bind(created_at)
     .fetch_one(db)
     .await

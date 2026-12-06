@@ -3,7 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { setAgentChoice, useAgentChoice, type AgentChoice, type AgentOption } from "../lib/agentChoice";
 import { useChat } from "../lib/chats";
-import { AGENT_NAMES } from "../lib/commands";
+import { AGENT_NAMES, checkAttachments, pasteAttachment, type Attachment } from "../lib/commands";
+import { useFileDrop } from "../lib/useFileDrop";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -21,16 +22,35 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   const { messages, reply, error, send } = useChat(project);
   const { options, choice } = useAgentChoice();
   const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<Attachment[]>([]);
+  /** Why files the learner just added can't be attached. */
+  const [problems, setProblems] = useState<string[]>([]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const busy = reply !== null;
 
+  const attach = async (paths: string[]) => {
+    try {
+      const checked = await checkAttachments(paths);
+      setFiles((current) => [
+        ...current,
+        ...checked.filter((file) => !file.problem && !current.some((kept) => kept.path === file.path)),
+      ]);
+      setProblems(checked.flatMap((file) => (file.problem ? [`${file.name}: ${file.problem}`] : [])));
+    } catch (error) {
+      setProblems([String(error)]);
+    }
+  };
+  const dragging = useFileDrop("chat", (paths) => void attach(paths));
+
   const submit = () => {
     const text = draft.trim();
-    if (!text || busy || !choice) return;
+    if ((!text && files.length === 0) || busy || !choice) return;
     setDraft("");
+    setFiles([]);
+    setProblems([]);
     stick.current = true;
-    void send(text, choice.agent, choice.model);
+    void send(text, files, choice.agent, choice.model);
   };
 
   // Keep the newest text in view while it arrives, unless the learner scrolled up to read.
@@ -39,15 +59,17 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
     if (element && stick.current) element.scrollTop = element.scrollHeight;
   }, [messages, reply, error]);
 
-  // Another chat opens at its newest message.
+  // Another chat opens at its newest message, and files meant for this one stay behind.
   useEffect(() => {
     stick.current = true;
+    setFiles([]);
+    setProblems([]);
   }, [project]);
 
   const width = compact ? "px-4" : "mx-auto w-full max-w-3xl px-8";
 
   return (
-    <div className="flex h-full flex-col">
+    <div data-drop="chat" className="relative flex h-full flex-col">
       <div
         ref={scroller}
         onScroll={(event) => {
@@ -61,12 +83,12 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
         >
           {messages?.map((message, index) =>
             message.author === "you" ? (
-              <p
-                key={index}
-                className="ml-auto max-w-[85%] animate-rise rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap"
-              >
-                {message.text}
-              </p>
+              <div key={index} className="ml-auto flex max-w-[85%] animate-rise flex-col items-end gap-1.5">
+                {message.files.length > 0 && <FileChips names={message.files} className="justify-end" />}
+                {message.text && (
+                  <p className="rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap">{message.text}</p>
+                )}
+              </div>
             ) : (
               <Answer key={index} text={message.text} />
             ),
@@ -78,9 +100,30 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
       </div>
       <div className={`${width} ${compact ? "pb-4" : "pb-8"}`}>
         <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
+          {files.length > 0 && (
+            <div className="px-3 pt-3">
+              <FileChips
+                names={files.map((file) => file.name)}
+                onRemove={(index) => setFiles((current) => current.filter((_, at) => at !== index))}
+              />
+            </div>
+          )}
+          {problems.map((problem) => (
+            <p key={problem} className="animate-rise px-4 pt-2.5 text-xs text-muted">
+              {problem}
+            </p>
+          ))}
           <textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onPaste={(event) => {
+              const pasted = [...event.clipboardData.files];
+              if (pasted.length === 0) return;
+              event.preventDefault();
+              void Promise.all(pasted.map(pasteAttachment)).then(attach, (error: unknown) =>
+                setProblems([`Couldn't paste: ${String(error)}`]),
+              );
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
@@ -102,6 +145,47 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
           </div>
         </div>
       </div>
+
+      {dragging && (
+        <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border border-dashed border-text bg-black/80 text-base">
+          Attach to your message
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** File names as small chips; with `onRemove`, each has an × to take it off again. */
+function FileChips({
+  names,
+  onRemove,
+  className = "",
+}: {
+  names: string[];
+  onRemove?: (index: number) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`flex flex-wrap gap-1.5 ${className}`}>
+      {names.map((name, index) => (
+        <span
+          key={`${name}-${index}`}
+          className={`flex max-w-full animate-pop items-center gap-1 rounded-lg bg-hover py-1 text-xs text-muted ${
+            onRemove ? "pr-1 pl-2.5" : "px-2.5"
+          }`}
+        >
+          <span className="truncate">{name}</span>
+          {onRemove && (
+            <button
+              onClick={() => onRemove(index)}
+              aria-label={`Remove ${name}`}
+              className="rounded px-1 transition-colors hover:text-text"
+            >
+              ×
+            </button>
+          )}
+        </span>
+      ))}
     </div>
   );
 }

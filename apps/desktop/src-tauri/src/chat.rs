@@ -1,10 +1,21 @@
 //! The chats: the general one and each project's own. A message is saved first, then the agent
 //! answers on this computer, and its answer is saved too, wherever the data lives.
+//!
+//! Each chat has a folder on this computer that holds the files the learner attached, in `files`,
+//! and the text LearnShell pulled out of documents, in `text`. The agent starts there and may read
+//! only what's in it.
 
-use std::{fmt::Write as _, path::Path};
+use std::{
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use chrono::{Local, NaiveDate};
-use learnshell_agents::{Agent, Turn};
+use learnshell_agents::{
+    Agent, Turn,
+    attachments::{self, Kind},
+};
 use serde_json::{Value, json};
 
 use crate::library::Library;
@@ -24,35 +35,69 @@ pub struct Message {
     pub text: String,
     pub agent: Agent,
     pub model: String,
+    /// Files to attach, anywhere on this computer.
+    pub files: Vec<PathBuf>,
 }
 
-/// Saves `message`, lets the agent answer it in `folder`, calls `on_text` with each piece of the
+/// Where the chats' folders are, and where pasted files wait until they're sent.
+pub struct Folders {
+    pub chats: PathBuf,
+    pub pasted: PathBuf,
+}
+
+/// Saves `message` with its files, lets the agent answer it, calls `on_text` with each piece of the
 /// answer, and returns the saved answer.
 pub async fn send(
     library: &Library,
-    folder: &Path,
+    folders: &Folders,
     message: Message,
     on_text: impl FnMut(&str),
 ) -> Result<Value, String> {
     let earlier = library
         .request("GET", &messages_path(message.project.as_deref()), None)
         .await?;
+    let folder = chat_folder(&folders.chats, message.project.as_deref());
+    let attached = {
+        let folder = folder.clone();
+        let files = message.files.clone();
+        tauri::async_runtime::spawn_blocking(move || attach(&folder, &files))
+            .await
+            .map_err(|error| error.to_string())??
+    };
+    for file in &message.files {
+        if file.starts_with(&folders.pasted) {
+            let _ = fs::remove_dir_all(file.parent().unwrap_or(file));
+        }
+    }
+    let names: Vec<&str> = attached.iter().map(|(name, _)| name.as_str()).collect();
     library
         .request(
             "POST",
             "/messages",
-            Some(&json!({ "projectId": message.project, "author": "you", "text": message.text })),
+            Some(&json!({
+                "projectId": message.project, "author": "you", "text": message.text, "files": names
+            })),
         )
         .await?;
     let instructions = instructions(library, message.project.as_deref()).await?;
-    let prompt = prompt(earlier.as_array().map_or(&[], Vec::as_slice), &message.text);
+    let prompt = prompt(
+        earlier.as_array().map_or(&[], Vec::as_slice),
+        &message.text,
+        files_note(&folder, &names).as_deref(),
+    );
+    let images: Vec<PathBuf> = attached
+        .iter()
+        .filter(|(_, kind)| *kind == Kind::Image)
+        .map(|(name, _)| folder.join("files").join(name))
+        .collect();
     let answer = learnshell_agents::reply(
         &Turn {
             agent: message.agent,
             model: &message.model,
             instructions: &instructions,
             prompt: &prompt,
-            folder,
+            folder: &folder,
+            images: &images,
         },
         on_text,
     )
@@ -70,6 +115,139 @@ pub async fn send(
             })),
         )
         .await
+}
+
+/// One chat's own folder. It's made when the chat gets its first message.
+fn chat_folder(chats: &Path, project: Option<&str>) -> PathBuf {
+    chats.join(match project {
+        Some(id) => format!("project-{}", encoded(id)),
+        None => "general".into(),
+    })
+}
+
+/// Checks a dropped or pasted file, for the screens to show before it's sent.
+pub fn check(path: &Path) -> Result<(), String> {
+    attachments::check(path).map(|_| ())
+}
+
+/// A pasted file's name, decoded from the percent-encoding it travels in, with anything a file
+/// name can't hold replaced.
+pub fn safe_file_name(encoded: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = encoded.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let hex = tail.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
+        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(decoded) if byte == b'%' => {
+                bytes.push(decoded);
+                rest = &tail[2..];
+            }
+            _ => {
+                bytes.push(byte);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes)
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_matches([' ', '.'])
+        .to_owned()
+}
+
+/// Copies `files` into the chat's folder, with a text version of each document, and returns the
+/// names they got there. Nothing is copied unless every file can be attached.
+fn attach(folder: &Path, files: &[PathBuf]) -> Result<Vec<(String, Kind)>, String> {
+    let name_of = |path: &Path| {
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    };
+    let kinds = files
+        .iter()
+        .map(|path| attachments::check(path).map_err(|error| format!("{}: {error}", name_of(path))))
+        .collect::<Result<Vec<_>, _>>()?;
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (originals, texts) = (folder.join("files"), folder.join("text"));
+    for dir in [&originals, &texts] {
+        fs::create_dir_all(dir).map_err(|error| format!("couldn't attach the files: {error}"))?;
+    }
+    let mut attached = Vec::new();
+    for (path, kind) in files.iter().zip(kinds) {
+        let name = free_name(&originals, &name_of(path));
+        let copy = originals.join(&name);
+        fs::copy(path, &copy)
+            .map_err(|error| format!("{}: couldn't copy it: {error}", name_of(path)))?;
+        match attachments::text_version(&copy, kind) {
+            Ok(Some(text)) => {
+                fs::write(texts.join(format!("{name}.txt")), text)
+                    .map_err(|error| format!("{name}: couldn't save its text: {error}"))?;
+            }
+            Ok(None) => {}
+            // The agent can still open a PDF itself.
+            Err(_) if kind == Kind::Pdf => {}
+            Err(error) => {
+                let _ = fs::remove_file(&copy);
+                return Err(format!("{name}: {error}"));
+            }
+        }
+        attached.push((name, kind));
+    }
+    Ok(attached)
+}
+
+/// `name`, or `name (2)` and so on if the folder has a file by that name already.
+fn free_name(folder: &Path, name: &str) -> String {
+    if !folder.join(name).exists() {
+        return name.to_owned();
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (2..=u32::MAX)
+        .map(|n| format!("{stem} ({n}){extension}"))
+        .find(|candidate| !folder.join(candidate).exists())
+        .unwrap_or_else(|| name.to_owned())
+}
+
+/// Tells the agent which files the chat has, and which came with the new message.
+fn files_note(folder: &Path, new: &[&str]) -> Option<String> {
+    let mut names: Vec<String> = fs::read_dir(folder.join("files"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    let mut note = String::from(
+        "<files_in_this_chat>\nThe learner attached these files to this chat. They're in your \
+         working folder; open them when they help. For documents, LearnShell also wrote out their \
+         text, which is quicker to read.\n",
+    );
+    for name in names {
+        let _ = write!(note, "\n- files/{name}");
+        if folder.join("text").join(format!("{name}.txt")).exists() {
+            let _ = write!(note, " (text: text/{name}.txt)");
+        }
+        if new.contains(&name.as_str()) {
+            note.push_str(" (came with the new message)");
+        }
+    }
+    note.push_str("\n</files_in_this_chat>");
+    Some(note)
 }
 
 /// Where one chat's messages are read.
@@ -155,8 +333,8 @@ fn describe(project: &Value, today: NaiveDate) -> String {
     line
 }
 
-/// The earlier conversation, as much as fits, then the new message.
-fn prompt(earlier: &[Value], text: &str) -> String {
+/// The earlier conversation, as much as fits, the chat's files, then the new message.
+fn prompt(earlier: &[Value], text: &str, files: Option<&str>) -> String {
     let mut kept = Vec::new();
     let mut size = 0;
     for message in earlier.iter().rev() {
@@ -165,21 +343,44 @@ fn prompt(earlier: &[Value], text: &str) -> String {
         } else {
             "You"
         };
-        let entry = format!("{who}: {}", message["text"].as_str().unwrap_or(""));
+        let mut entry = format!("{who}: {}", message["text"].as_str().unwrap_or(""));
+        let attached: Vec<&str> = message["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if !attached.is_empty() {
+            let _ = write!(entry, "\n[Attached: {}]", attached.join(", "));
+        }
         size += entry.len();
         if size > EARLIER_MAX_CHARS {
             break;
         }
         kept.push(entry);
     }
-    if kept.is_empty() {
+    let text = if text.trim().is_empty() {
+        "(The learner sent the files without a message.)"
+    } else {
+        text
+    };
+    if kept.is_empty() && files.is_none() {
         return text.to_owned();
     }
     kept.reverse();
-    format!(
-        "<earlier_in_this_chat>\n{}\n</earlier_in_this_chat>\n\nThe learner's new message:\n\n{text}",
-        kept.join("\n\n")
-    )
+    let mut prompt = String::new();
+    if !kept.is_empty() {
+        let _ = write!(
+            prompt,
+            "<earlier_in_this_chat>\n{}\n</earlier_in_this_chat>\n\n",
+            kept.join("\n\n")
+        );
+    }
+    if let Some(files) = files {
+        let _ = write!(prompt, "{files}\n\n");
+    }
+    let _ = write!(prompt, "The learner's new message:\n\n{text}");
+    prompt
 }
 
 /// Makes a project id safe to put in a query string.
@@ -202,7 +403,9 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{Message, describe, messages_path, prompt, send};
+    use super::{
+        Folders, Message, attach, describe, files_note, messages_path, prompt, safe_file_name, send,
+    };
     use crate::library::Library;
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
@@ -221,6 +424,12 @@ mod tests {
             }))
             .await
             .unwrap();
+        let folders = Folders {
+            chats: app_dir.path().join("chats"),
+            pasted: app_dir.path().join("pasted"),
+        };
+        let word = app_dir.path().join("word.md");
+        std::fs::write(&word, "The word is MANGO.").unwrap();
         for (agent, model) in [
             (Agent::ClaudeCode, "haiku"),
             (Agent::Codex, "gpt-6.2-astra"),
@@ -228,21 +437,25 @@ mod tests {
             let mut pieces = 0;
             let answer = send(
                 &library,
-                app_dir.path(),
+                &folders,
                 Message {
                     project: Some("ml".into()),
-                    text: "Which project is this chat in? Answer with its name only.".into(),
+                    text: "Which project is this chat in, and what is the word in the attached \
+                           file? Answer with the name and the word only."
+                        .into(),
                     agent,
                     model: model.into(),
+                    files: vec![word.clone()],
                 },
                 |_| pieces += 1,
             )
             .await
             .unwrap();
             assert!(pieces > 0, "{agent:?} sent its answer");
+            let text = answer["text"].as_str().unwrap();
             assert!(
-                answer["text"].as_str().unwrap().contains("ML Engineering"),
-                "{agent:?} knew the project: {answer}"
+                text.contains("ML Engineering") && text.contains("MANGO"),
+                "{agent:?} knew the project and read the file: {answer}"
             );
         }
         let chat = library
@@ -255,13 +468,13 @@ mod tests {
 
     #[test]
     fn the_first_message_goes_alone_and_later_ones_bring_the_chat_along() {
-        assert_eq!(prompt(&[], "Hi"), "Hi");
+        assert_eq!(prompt(&[], "Hi", None), "Hi");
         let earlier = [
             json!({ "author": "you", "text": "What is a gradient?" }),
             json!({ "author": "agent", "text": "The direction of steepest ascent." }),
         ];
         assert_eq!(
-            prompt(&earlier, "Why steepest?"),
+            prompt(&earlier, "Why steepest?", None),
             "<earlier_in_this_chat>\nLearner: What is a gradient?\n\n\
              You: The direction of steepest ascent.\n</earlier_in_this_chat>\n\n\
              The learner's new message:\n\nWhy steepest?"
@@ -269,10 +482,49 @@ mod tests {
     }
 
     #[test]
+    fn attached_files_are_copied_once_each_and_the_agent_hears_of_them() {
+        let dir = TempDir::new().unwrap();
+        let chat = dir.path().join("chat");
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Gradients").unwrap();
+        let broken = dir.path().join("lecture.docx");
+        std::fs::write(&broken, "not a zip").unwrap();
+
+        assert!(attach(&chat, &[notes.clone(), dir.path().join("gone.png")]).is_err());
+        assert!(
+            !chat.exists(),
+            "nothing is copied unless every file can be attached"
+        );
+        assert!(
+            attach(&chat, &[broken])
+                .unwrap_err()
+                .starts_with("lecture.docx: ")
+        );
+
+        let first = attach(&chat, std::slice::from_ref(&notes)).unwrap();
+        let second = attach(&chat, &[notes]).unwrap();
+        assert_eq!(first[0].0, "notes.md");
+        assert_eq!(second[0].0, "notes (2).md");
+        let note = files_note(&chat, &["notes (2).md"]).unwrap();
+        assert!(note.contains("\n- files/notes (2).md (came with the new message)\n"));
+        assert!(note.contains("\n- files/notes.md\n"));
+        assert_eq!(files_note(&dir.path().join("empty"), &[]), None);
+
+        let earlier = [json!({ "author": "you", "text": "Look", "files": ["notes.md"] })];
+        let text = prompt(&earlier, "", Some("<files_in_this_chat/>"));
+        assert_eq!(
+            text,
+            "<earlier_in_this_chat>\nLearner: Look\n[Attached: notes.md]\n</earlier_in_this_chat>\n\n\
+             <files_in_this_chat/>\n\n\
+             The learner's new message:\n\n(The learner sent the files without a message.)"
+        );
+    }
+
+    #[test]
     fn a_long_chat_keeps_its_newest_part() {
         let old = json!({ "author": "you", "text": "x".repeat(70_000) });
         let new = json!({ "author": "agent", "text": "recent" });
-        let text = prompt(&[old, new], "Hi");
+        let text = prompt(&[old, new], "Hi", None);
         assert!(text.contains("You: recent"));
         assert!(!text.contains("xxx"));
     }
@@ -292,6 +544,16 @@ mod tests {
         );
         let free = json!({ "name": "Rust", "goal": "", "exam": null });
         assert_eq!(describe(&free, today), "Rust");
+    }
+
+    #[test]
+    fn pasted_names_are_decoded_and_safe() {
+        assert_eq!(
+            safe_file_name("Bildschirmfoto%20%C3%BCber.png"),
+            "Bildschirmfoto über.png"
+        );
+        assert_eq!(safe_file_name("..%2F..%5Csecret%3F.txt"), "_.._secret_.txt");
+        assert_eq!(safe_file_name("100%"), "100%");
     }
 
     #[test]

@@ -24,13 +24,13 @@ interface ProjectViewProps {
 }
 
 export function ProjectView({ project, sources, onAddSources, onOpenLesson }: ProjectViewProps) {
-  const dragging = useFileDrop((paths) => onAddSources(paths.map(sourceFromPath)));
+  const dragging = useFileDrop("sources", (paths) => onAddSources(paths.map(sourceFromPath)));
   const exam = project.exam;
   const chat = usePanelWidth("project-chat", 360, 280, 720, "left");
 
   return (
-    <div className="relative flex h-full">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex h-full">
+      <div data-drop="sources" className="relative flex min-w-0 flex-1 flex-col">
         <header className="flex items-start gap-3 px-8 pt-7 pb-2">
           <Icon name={project.icon} className="mt-1 size-5 shrink-0" color={project.color} />
           <div className="min-w-0">
@@ -72,18 +72,18 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
             </ul>
           </section>
         )}
+
+        {dragging && (
+          <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border border-dashed border-text bg-black/80 text-base">
+            Add to {project.name}
+          </div>
+        )}
       </div>
 
       <aside className="relative shrink-0 border-l border-line" style={{ width: chat.width }}>
         <ResizeHandle edge="left" onPointerDown={chat.startDrag} />
         <Chat project={project.id} placeholder="Ask about this project" compact />
       </aside>
-
-      {dragging && (
-        <div className="absolute inset-3 flex items-center justify-center rounded-xl border border-dashed border-text bg-black/80 text-base">
-          Add to {project.name}
-        </div>
-      )}
     </div>
   );
 }

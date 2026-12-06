@@ -1,8 +1,8 @@
 //! Sends one message to an agent and reads its answer while it's written.
 //!
 //! Every turn starts the agent fresh and leaves nothing behind: the conversation lives in
-//! LearnShell's data, so it can move between computers and agents. The agent gets no tools yet,
-//! and none of the owner's own instructions, hooks or plugins.
+//! LearnShell's data, so it can move between computers and agents. The agent may only read the
+//! files in its folder, and gets none of the owner's own instructions, hooks or plugins.
 
 use std::{
     path::{Path, PathBuf},
@@ -28,8 +28,11 @@ pub struct Turn<'a> {
     pub instructions: &'a str,
     /// The conversation so far and the new message.
     pub prompt: &'a str,
-    /// An empty folder to start the agent in, so it finds none of the owner's projects there.
+    /// The chat's own folder to start the agent in: the learner's attached files and nothing else.
     pub folder: &'a Path,
+    /// Images that came with the new message. Claude Code opens them from the folder itself;
+    /// Codex gets them with the message.
+    pub images: &'a [PathBuf],
 }
 
 /// A model to pick under the chat box.
@@ -54,7 +57,7 @@ pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Str
     let (prompt, instructions_file) = match turn.agent {
         Agent::ClaudeCode => {
             // A file, because a long text with line breaks can't go through a `.cmd` launcher.
-            let file = instructions_file(turn.folder);
+            let file = instructions_file();
             tokio::fs::write(&file, turn.instructions)
                 .await
                 .map_err(|error| format!("couldn't prepare the message: {error}"))?;
@@ -64,7 +67,7 @@ pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Str
         Agent::Codex => {
             // Codex takes extra instructions only on its command line, which a `.cmd` launcher
             // limits to 8191 characters, so they go first in the message instead.
-            command.args(codex_args(turn.model));
+            command.args(codex_args(turn.model, turn.images));
             let prompt = format!(
                 "<learnshell_instructions>
 {}
@@ -147,8 +150,9 @@ fn claude_args(model: &str, instructions: &Path) -> Vec<String> {
         "--safe-mode",
         "--strict-mcp-config",
         "--disable-slash-commands",
+        // Only reading, and only in the chat's folder: Claude Code refuses anything outside it.
         "--tools",
-        "",
+        "Read",
         "--no-session-persistence",
         "--model",
         model,
@@ -160,8 +164,8 @@ fn claude_args(model: &str, instructions: &Path) -> Vec<String> {
     args
 }
 
-fn codex_args(model: &str) -> Vec<String> {
-    [
+fn codex_args(model: &str, images: &[PathBuf]) -> Vec<String> {
+    let mut args: Vec<String> = [
         "exec",
         "--json",
         "--ephemeral",
@@ -172,18 +176,29 @@ fn codex_args(model: &str) -> Vec<String> {
         "approval_policy=never",
         "--model",
         model,
-        // The message comes on standard input.
-        "-",
     ]
     .map(str::to_owned)
-    .into()
+    .into();
+    // `--image=` keeps the message's `-` from being read as one more image.
+    args.extend(
+        images
+            .iter()
+            .map(|image| format!("--image={}", image.display())),
+    );
+    // The message comes on standard input.
+    args.push("-".into());
+    args
 }
 
-/// A file name no other turn running at the same time uses.
-fn instructions_file(folder: &Path) -> PathBuf {
+/// A file no other turn running at the same time uses, outside the chat's folder so it holds only
+/// the learner's files.
+fn instructions_file() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    folder.join(format!("instructions-{}-{n}.md", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "learnshell-instructions-{}-{n}.md",
+        std::process::id()
+    ))
 }
 
 /// Builds the answer from the agent's JSON lines.

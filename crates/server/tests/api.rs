@@ -322,9 +322,22 @@ async fn each_chat_keeps_its_own_messages_and_a_project_takes_its_chat_along() {
         .collect();
     assert_eq!(authors, ["you", "agent"]);
 
+    let (status, files) = call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(json!({ "author": "you", "text": "", "files": ["notes.pdf", "board.png"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "files alone are a message");
+    assert_eq!(files["files"], json!(["notes.pdf", "board.png"]));
+
     for bad in [
         json!({ "author": "someone", "text": "Hi" }),
         json!({ "author": "you", "text": "  " }),
+        json!({ "author": "you", "text": "Hi", "files": ["../notes.pdf"] }),
+        json!({ "author": "you", "text": "Hi", "files": [" "] }),
         json!({ "projectId": "nope", "author": "you", "text": "Hi" }),
     ] {
         let (status, _) = call(&app, "POST", "/api/messages", None, Some(bad)).await;
@@ -369,6 +382,7 @@ async fn import_brings_the_chats_along_with_their_times() {
     let (_, chat) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
     assert_eq!(chat[0]["id"], "m1");
     assert_eq!(chat[0]["createdAt"], "2026-12-01T10:00:00.000Z");
+    assert_eq!(chat[0]["files"], json!([]), "older chats have no files");
     assert_eq!(chat[1]["id"], "m2");
     let (_, general) = call(&app, "GET", "/api/messages", None, None).await;
     assert_eq!(general[0]["id"], "m3");

@@ -3,6 +3,7 @@
 //! LearnShell never reads, copies or stores an agent's login. It only starts the
 //! official program, which uses its own sign-in.
 
+pub mod attachments;
 mod reply;
 
 use std::{path::Path, process::Command};

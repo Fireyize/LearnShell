@@ -4,16 +4,18 @@ mod chat;
 mod library;
 mod update;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::SystemTime};
 
+use chat::Folders;
 use learnshell_agents::{Agent, AgentStatus, Model};
 use library::{Library, Status};
+use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{
+    AppHandle, Manager, State,
+    ipc::{Channel, InvokeBody, Request},
+};
 use update::{Available, Pending};
-
-/// The empty folder agents start in, so they find none of the owner's projects there.
-struct AgentFolder(PathBuf);
 
 /// The app version, shown in settings and used by the update check.
 #[tauri::command]
@@ -50,11 +52,13 @@ async fn chat_messages(
 /// Saves the learner's message, lets the agent answer on this computer, sends each piece of the
 /// answer through `on_text` as it arrives, and returns the saved answer.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn chat_send(
     library: State<'_, Library>,
-    folder: State<'_, AgentFolder>,
+    folders: State<'_, Folders>,
     project: Option<String>,
     text: String,
+    files: Vec<PathBuf>,
     agent: Agent,
     model: String,
     on_text: Channel<String>,
@@ -64,11 +68,71 @@ async fn chat_send(
         text,
         agent,
         model,
+        files,
     };
-    chat::send(&library, &folder.0, message, |text| {
+    chat::send(&library, &folders, message, |text| {
         let _ = on_text.send(text.to_owned());
     })
     .await
+}
+
+/// A file to attach, checked before it's sent.
+#[derive(Serialize)]
+struct Attachment {
+    path: PathBuf,
+    name: String,
+    /// Why it can't be attached.
+    problem: Option<String>,
+}
+
+/// Checks files dropped on a chat.
+#[tauri::command]
+async fn check_attachments(paths: Vec<PathBuf>) -> Result<Vec<Attachment>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|path| Attachment {
+                name: path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                problem: chat::check(&path).err(),
+                path,
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Keeps a file pasted into a chat until it's sent, and returns where it waits. The body is the
+/// file; the `file-name` header is its name, percent-encoded.
+#[tauri::command]
+async fn paste_attachment(
+    folders: State<'_, Folders>,
+    request: Request<'_>,
+) -> Result<PathBuf, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("the pasted file didn't arrive".into());
+    };
+    let name = request
+        .headers()
+        .get("file-name")
+        .and_then(|name| name.to_str().ok())
+        .map_or_else(String::new, chat::safe_file_name);
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let folder = folders.pasted.join(stamp.to_string());
+    let path = folder.join(if name.is_empty() {
+        "Pasted file".into()
+    } else {
+        name
+    });
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&path, bytes))
+        .map_err(|error| format!("couldn't keep the pasted file: {error}"))?;
+    Ok(path)
 }
 
 /// Sends a request to the LearnShell API, on this computer or on the connected server.
@@ -142,9 +206,13 @@ pub fn run() {
             let app_dir = app.path().app_data_dir()?;
             let library = tauri::async_runtime::block_on(Library::open(&app_dir))?;
             app.manage(library);
-            let agent_folder = app_dir.join("agents");
-            std::fs::create_dir_all(&agent_folder)?;
-            app.manage(AgentFolder(agent_folder));
+            // Pasted files that were never sent are gone with the last session.
+            let pasted = app_dir.join("pasted");
+            let _ = std::fs::remove_dir_all(&pasted);
+            app.manage(Folders {
+                chats: app_dir.join("agents"),
+                pasted,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -153,6 +221,8 @@ pub fn run() {
             agent_models,
             chat_messages,
             chat_send,
+            check_attachments,
+            paste_attachment,
             api,
             seed_local,
             server_status,
