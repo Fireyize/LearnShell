@@ -1,7 +1,8 @@
 import { ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { CATEGORIES, PROJECTS } from "../data/sample";
 import { Icon, type IconName } from "../icons/Icon";
+import { tint } from "../lib/color";
 import { usePanelWidth } from "../lib/usePanelWidth";
 import type { View } from "../view";
 import { ResizeHandle } from "./ResizeHandle";
@@ -53,12 +54,12 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
               }`}
               inert={collapsed.has(category)}
             >
-              <div className="flex min-h-0 flex-col gap-0.5 overflow-hidden">
+              <div className="flex min-h-0 flex-col gap-1 overflow-hidden">
                 {PROJECTS.filter((project) => project.category === category).map((project) => (
                   <NavItem
                     key={project.id}
                     icon={project.icon}
-                    iconColor={project.color}
+                    color={project.color}
                     active={view.kind === "project" && view.id === project.id}
                     onClick={() => onNavigate({ kind: "project", id: project.id })}
                     trailing={project.exam ? `${project.exam.inDays}d` : null}
@@ -78,23 +79,33 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
 
 interface NavItemProps {
   icon: IconName;
-  iconColor?: string;
+  /** A project's colour: tints its icon and its row. */
+  color?: string;
   active: boolean;
   onClick: () => void;
   trailing?: string | null;
   children: ReactNode;
 }
 
-function NavItem({ icon, iconColor, active, onClick, trailing, children }: NavItemProps) {
+function NavItem({ icon, color, active, onClick, trailing, children }: NavItemProps) {
+  // A project row is a card tinted in its colour, a little brighter on hover and when open.
+  const tinted = color
+    ? ({ "--row": tint(color, active ? 30 : 14), "--row-hover": tint(color, 24) } as CSSProperties)
+    : undefined;
   return (
     <button
       type="button"
       onClick={onClick}
+      style={tinted}
       className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors ${
-        active ? "bg-hover text-text" : "text-muted hover:bg-hover hover:text-text"
+        tinted
+          ? `bg-(--row) hover:bg-(--row-hover) ${active ? "text-text" : "text-muted hover:text-text"}`
+          : active
+            ? "bg-hover text-text"
+            : "text-muted hover:bg-hover hover:text-text"
       }`}
     >
-      <Icon name={icon} className="size-4 shrink-0" color={iconColor} />
+      <Icon name={icon} className="size-4 shrink-0" color={color} />
       <span className="flex-1 truncate">{children}</span>
       {trailing && <span className="font-mono text-xs text-faint">{trailing}</span>}
     </button>

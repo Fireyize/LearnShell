@@ -4,7 +4,6 @@ import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
 import { Icon, type IconName } from "../icons/Icon";
 import { PROJECT_CHAT, type Project, type Source, type SourceKind } from "../data/sample";
-import { tint } from "../lib/color";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import { useFileDrop } from "../lib/useFileDrop";
 import { usePanelWidth } from "../lib/usePanelWidth";
@@ -32,11 +31,8 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
   return (
     <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          className="mx-6 mt-6 flex items-start gap-3.5 rounded-xl px-5 py-4"
-          style={{ background: tint(project.color, 22) }}
-        >
-          <Icon name={project.icon} className="mt-0.5 size-6 shrink-0" color={project.color} />
+        <header className="flex items-start gap-3 px-8 pt-7 pb-2">
+          <Icon name={project.icon} className="mt-1 size-5 shrink-0" color={project.color} />
           <div className="min-w-0">
             <h1 className="text-xl font-semibold tracking-tight">{project.name}</h1>
             {exam ? (
