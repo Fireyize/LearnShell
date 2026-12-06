@@ -1,11 +1,13 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
 mod library;
+mod update;
 
 use learnshell_agents::AgentStatus;
 use library::{Library, Status};
 use serde_json::Value;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
+use update::{Available, Pending};
 
 /// The app version, shown in settings and used by the update check.
 #[tauri::command]
@@ -65,6 +67,21 @@ async fn move_to_server(library: State<'_, Library>) -> Result<usize, String> {
     library.move_to_server().await
 }
 
+/// Looks for a newer release on GitHub. `None` means this is the newest version.
+#[tauri::command]
+async fn check_update(
+    app: AppHandle,
+    pending: State<'_, Pending>,
+) -> Result<Option<Available>, String> {
+    update::check(&app, &pending).await
+}
+
+/// Installs the update the last check found and restarts into it.
+#[tauri::command]
+async fn install_update(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
+    update::install(&app, &pending).await
+}
+
 /// Starts the desktop app.
 ///
 /// # Panics
@@ -72,6 +89,8 @@ async fn move_to_server(library: State<'_, Library>) -> Result<usize, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Pending::default())
         .setup(|app| {
             let app_dir = app.path().app_data_dir()?;
             let library = tauri::async_runtime::block_on(Library::open(&app_dir))?;
@@ -87,6 +106,8 @@ pub fn run() {
             connect_server,
             disconnect_server,
             move_to_server,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("the LearnShell window failed to start");

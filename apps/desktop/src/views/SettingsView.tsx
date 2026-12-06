@@ -4,9 +4,11 @@ import { ICON_STYLES, setIconStyle, useIconStyle } from "../icons/style";
 import {
   AGENT_NAMES,
   appVersion,
+  checkUpdate,
   connectServer,
   detectAgents,
   disconnectServer,
+  installUpdate,
   moveToServer,
   pairingCode,
   serverStatus,
@@ -82,7 +84,7 @@ export function SettingsView() {
       <ServerSection />
 
       <Section title="About">
-        <Row label="Version" value={version ?? "–"} />
+        <VersionRow version={version} />
       </Section>
     </div>
   );
@@ -289,6 +291,76 @@ function AddDevice({ disabled }: { disabled: boolean }) {
         <button type="button" onClick={() => setCode(null)} className={BUTTON}>
           Done
         </button>
+      </div>
+    </Row>
+  );
+}
+
+type UpdateState =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "current" }
+  | { kind: "available"; version: string }
+  | { kind: "installing" }
+  | { kind: "failed"; message: string };
+
+/**
+ * The app's version, with updates from GitHub. It checks quietly when Settings opens, and
+ * installs only when the owner clicks Update.
+ */
+function VersionRow({ version }: { version: string | null }) {
+  const [update, setUpdate] = useState<UpdateState>({ kind: "idle" });
+
+  const check = useCallback(async (quiet: boolean) => {
+    setUpdate({ kind: "checking" });
+    try {
+      const found = await checkUpdate();
+      setUpdate(found ? { kind: "available", version: found.version } : { kind: "current" });
+    } catch (reason) {
+      // Offline, or no release yet: a quiet check just leaves the button for later.
+      setUpdate(quiet ? { kind: "idle" } : { kind: "failed", message: String(reason) });
+    }
+  }, []);
+  useEffect(() => void check(true), [check]);
+
+  const install = async () => {
+    setUpdate({ kind: "installing" });
+    try {
+      await installUpdate();
+    } catch (reason) {
+      setUpdate({ kind: "failed", message: String(reason) });
+    }
+  };
+
+  const hint =
+    update.kind === "current"
+      ? "This is the newest version."
+      : update.kind === "available"
+        ? `Version ${update.version} is ready.`
+        : update.kind === "installing"
+          ? "Downloading. LearnShell restarts by itself when it's done."
+          : update.kind === "failed"
+            ? update.message
+            : null;
+
+  return (
+    <Row label={hint ? <Labelled text="Version" hint={hint} /> : "Version"}>
+      <div className="flex items-center gap-3">
+        <span className="font-mono text-xs text-muted">{version ?? "–"}</span>
+        {update.kind === "available" ? (
+          <button type="button" onClick={() => void install()} className={BUTTON}>
+            Update
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={update.kind === "checking" || update.kind === "installing"}
+            onClick={() => void check(false)}
+            className={BUTTON}
+          >
+            {update.kind === "checking" ? "Checking…" : update.kind === "installing" ? "Updating…" : "Check for updates"}
+          </button>
+        )}
       </div>
     </Row>
   );

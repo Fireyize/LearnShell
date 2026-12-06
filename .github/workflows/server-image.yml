@@ -1,12 +1,15 @@
 # Builds the server image and publishes it to ghcr.io/fireyize/learnshell-server,
 # so a home server pulls a finished image instead of compiling Rust itself.
 # Each platform builds on its own native runner, then one tag points at both.
-# It runs only when something that goes into the server changes, not for screen-only work.
+# It runs when something that goes into the server changes (not for screen-only work), and for
+# every release tag, which also tags the image with the version, for example 0.2.0.
 name: Server image
 
 on:
   push:
     branches: [main]
+    # GitHub ignores these paths for tag pushes, so every release builds.
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
     paths:
       - crates/**
       - Cargo.toml
@@ -86,9 +89,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tag both platforms as latest and as the commit
+      - name: Tag both platforms as latest, as the commit, and as the version on a release
         working-directory: digests
         run: |
-          docker buildx imagetools create \
-            -t "$IMAGE:latest" -t "$IMAGE:sha-${GITHUB_SHA::7}" \
-            $(printf "$IMAGE@sha256:%s " *)
+          tags=(-t "$IMAGE:latest" -t "$IMAGE:sha-${GITHUB_SHA::7}")
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tags+=(-t "$IMAGE:${GITHUB_REF_NAME#v}")
+          fi
+          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)

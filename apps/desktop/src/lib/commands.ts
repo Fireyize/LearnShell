@@ -18,6 +18,16 @@ export function appVersion(): Promise<string> {
   return invoke("app_version");
 }
 
+/** Looks for a newer release on GitHub. Resolves to `null` when this is the newest version. */
+export function checkUpdate(): Promise<{ version: string } | null> {
+  return invoke("check_update");
+}
+
+/** Installs the update the last check found; the app restarts into the new version. */
+export function installUpdate(): Promise<void> {
+  return invoke("install_update");
+}
+
 export function detectAgents(): Promise<AgentStatus[]> {
   return invoke("detect_agents");
 }
