@@ -1,5 +1,5 @@
 // Typed wrappers around the Rust commands in `src-tauri/src/lib.rs`.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type AgentId = "claudeCode" | "codex";
 
@@ -30,6 +30,49 @@ export function installUpdate(): Promise<void> {
 
 export function detectAgents(): Promise<AgentStatus[]> {
   return invoke("detect_agents");
+}
+
+export interface AgentModel {
+  /** What the agent's `--model` takes, like `opus`. */
+  id: string;
+  name: string;
+}
+
+export function agentModels(agent: AgentId): Promise<AgentModel[]> {
+  return invoke("agent_models", { agent });
+}
+
+export interface ChatMessage {
+  id: string;
+  /** `null` in the general chat. */
+  projectId: string | null;
+  author: "you" | "agent";
+  text: string;
+  /** Which agent and model wrote an agent's message. */
+  agent: string;
+  model: string;
+  createdAt: string;
+}
+
+/** One chat's messages, oldest first. No project means the general chat. */
+export function chatMessages(project: string | null): Promise<ChatMessage[]> {
+  return invoke("chat_messages", { project });
+}
+
+/**
+ * Saves the message and lets the agent answer it on this computer. `onText` gets each piece of the
+ * answer as it arrives; resolves to the saved answer.
+ */
+export function sendChat(
+  project: string | null,
+  text: string,
+  agent: AgentId,
+  model: string,
+  onText: (piece: string) => void,
+): Promise<ChatMessage> {
+  const channel = new Channel<string>();
+  channel.onmessage = onText;
+  return invoke("chat_send", { project, text, agent, model, onText: channel });
 }
 
 /** Sends a request to the LearnShell API, wherever the data lives. `path` is below `/api`, like `/projects`. */

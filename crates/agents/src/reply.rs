@@ -1,0 +1,453 @@
+//! Sends one message to an agent and reads its answer while it's written.
+//!
+//! Every turn starts the agent fresh and leaves nothing behind: the conversation lives in
+//! LearnShell's data, so it can move between computers and agents. The agent gets no tools yet,
+//! and none of the owner's own instructions, hooks or plugins.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use serde::Serialize;
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+};
+
+use crate::{Agent, hide_console_window};
+
+/// One message to an agent, with everything it should know.
+pub struct Turn<'a> {
+    pub agent: Agent,
+    /// A model the agent knows, like `opus` or `gpt-6.2-sol`.
+    pub model: &'a str,
+    /// Who the agent is here and how it answers.
+    pub instructions: &'a str,
+    /// The conversation so far and the new message.
+    pub prompt: &'a str,
+    /// An empty folder to start the agent in, so it finds none of the owner's projects there.
+    pub folder: &'a Path,
+}
+
+/// A model to pick under the chat box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Model {
+    /// What the agent's `--model` takes.
+    pub id: String,
+    pub name: String,
+}
+
+/// Sends `turn` and calls `on_text` with each piece of the answer as it arrives. Returns the whole
+/// answer, or a message that says what went wrong.
+///
+/// # Errors
+/// If the agent isn't installed, can't start, or answers with an error, for example because it
+/// isn't signed in.
+pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<String, String> {
+    let name = turn.agent.name();
+    let program =
+        which::which(turn.agent.program()).map_err(|_| format!("{name} isn't installed"))?;
+    let mut command = Command::new(program);
+    let (prompt, instructions_file) = match turn.agent {
+        Agent::ClaudeCode => {
+            // A file, because a long text with line breaks can't go through a `.cmd` launcher.
+            let file = instructions_file(turn.folder);
+            tokio::fs::write(&file, turn.instructions)
+                .await
+                .map_err(|error| format!("couldn't prepare the message: {error}"))?;
+            command.args(claude_args(turn.model, &file));
+            (turn.prompt.to_owned(), Some(file))
+        }
+        Agent::Codex => {
+            // Codex takes extra instructions only on its command line, which a `.cmd` launcher
+            // limits to 8191 characters, so they go first in the message instead.
+            command.args(codex_args(turn.model));
+            let prompt = format!(
+                "<learnshell_instructions>
+{}
+</learnshell_instructions>
+
+{}",
+                turn.instructions, turn.prompt
+            );
+            (prompt, None)
+        }
+    };
+
+    let answer = run(command, turn.folder, &prompt, turn.agent, &mut on_text).await;
+    if let Some(file) = instructions_file {
+        let _ = tokio::fs::remove_file(file).await;
+    }
+    answer.map_err(|error| format!("{name}: {error}"))
+}
+
+async fn run(
+    mut command: Command,
+    folder: &Path,
+    prompt: &str,
+    agent: Agent,
+    on_text: &mut impl FnMut(&str),
+) -> Result<String, String> {
+    command
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Closing the app or the chat stops the agent too.
+        .kill_on_drop(true);
+    hide_console_window(command.as_std_mut());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("couldn't start: {error}"))?;
+
+    let mut stdin = child.stdin.take().ok_or("couldn't send the message")?;
+    stdin
+        .write_all(prompt.as_bytes())
+        .await
+        .map_err(|error| format!("couldn't send the message: {error}"))?;
+    drop(stdin);
+
+    // Read the error output alongside, so a full pipe can't stall the agent.
+    let mut stderr = child.stderr.take().ok_or("couldn't read the answer")?;
+    let errors = tokio::spawn(async move {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text).await;
+        text
+    });
+
+    let stdout = child.stdout.take().ok_or("couldn't read the answer")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let mut answer = Answer::new(agent);
+    while let Some(line) = lines
+        .next_line()
+        .await
+        .map_err(|error| format!("couldn't read the answer: {error}"))?
+    {
+        if let Some(text) = answer.read(&line) {
+            on_text(&text);
+        }
+    }
+    let _ = child.wait().await;
+    let errors = errors.await.unwrap_or_default();
+    answer.finish(&errors)
+}
+
+fn claude_args(model: &str, instructions: &Path) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        // No CLAUDE.md, skills, plugins, hooks or MCP servers of the owner's: only LearnShell's
+        // instructions. Sign-in works as usual.
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--model",
+        model,
+        "--system-prompt-file",
+    ]
+    .map(str::to_owned)
+    .into();
+    args.push(instructions.display().to_string());
+    args
+}
+
+fn codex_args(model: &str) -> Vec<String> {
+    [
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "approval_policy=never",
+        "--model",
+        model,
+        // The message comes on standard input.
+        "-",
+    ]
+    .map(str::to_owned)
+    .into()
+}
+
+/// A file name no other turn running at the same time uses.
+fn instructions_file(folder: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    folder.join(format!("instructions-{}-{n}.md", std::process::id()))
+}
+
+/// Builds the answer from the agent's JSON lines.
+struct Answer {
+    agent: Agent,
+    text: String,
+    /// Claude Code's final word: the answer, or why there is none.
+    result: Option<Result<String, String>>,
+    /// Why Codex stopped, if it failed.
+    failure: Option<String>,
+}
+
+impl Answer {
+    fn new(agent: Agent) -> Self {
+        Self {
+            agent,
+            text: String::new(),
+            result: None,
+            failure: None,
+        }
+    }
+
+    /// Reads one line and returns the new text it adds to the answer, if any.
+    fn read(&mut self, line: &str) -> Option<String> {
+        let event: Value = serde_json::from_str(line).ok()?;
+        let new = match self.agent {
+            Agent::ClaudeCode => self.read_claude(&event),
+            Agent::Codex => self.read_codex(&event),
+        }?;
+        self.text.push_str(&new);
+        Some(new)
+    }
+
+    fn read_claude(&mut self, event: &Value) -> Option<String> {
+        match event["type"].as_str()? {
+            "stream_event" => {
+                let event = &event["event"];
+                match event["type"].as_str()? {
+                    // A second block of text starts a new paragraph.
+                    "content_block_start"
+                        if event["content_block"]["type"] == "text" && !self.text.is_empty() =>
+                    {
+                        Some("\n\n".to_owned())
+                    }
+                    "content_block_delta" if event["delta"]["type"] == "text_delta" => {
+                        event["delta"]["text"].as_str().map(str::to_owned)
+                    }
+                    _ => None,
+                }
+            }
+            "result" => {
+                let text = event["result"].as_str().unwrap_or_default().to_owned();
+                self.result = Some(if event["is_error"] == true {
+                    Err(if text.is_empty() {
+                        "it stopped with an error".to_owned()
+                    } else {
+                        text
+                    })
+                } else {
+                    Ok(text)
+                });
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn read_codex(&mut self, event: &Value) -> Option<String> {
+        match event["type"].as_str()? {
+            "item.completed" if event["item"]["type"] == "agent_message" => {
+                let text = event["item"]["text"].as_str()?;
+                Some(if self.text.is_empty() {
+                    text.to_owned()
+                } else {
+                    format!("\n\n{text}")
+                })
+            }
+            "turn.failed" => {
+                self.failure = event["error"]["message"].as_str().map(str::to_owned);
+                None
+            }
+            "error" => {
+                self.failure = event["message"].as_str().map(str::to_owned);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The whole answer once the agent has stopped. `errors` is what it wrote to its error output.
+    fn finish(self, errors: &str) -> Result<String, String> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        let answer = match self.result {
+            Some(Ok(text)) if !text.trim().is_empty() => Ok(text),
+            Some(Err(error)) => Err(error),
+            _ if !self.text.trim().is_empty() => Ok(self.text),
+            _ => Err(last_lines(errors).unwrap_or_else(|| "it stopped without an answer".into())),
+        };
+        answer.map(|text| text.trim().to_owned())
+    }
+}
+
+/// The end of an error output, which usually says what went wrong.
+fn last_lines(errors: &str) -> Option<String> {
+    let lines: Vec<&str> = errors
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" ");
+    (!tail.is_empty()).then(|| tail.chars().take(500).collect())
+}
+
+/// The models to offer for `agent`. Claude Code takes short names that always mean the newest
+/// version; Codex lists its own.
+///
+/// # Errors
+/// If Codex isn't installed or can't list its models.
+pub async fn models(agent: Agent) -> Result<Vec<Model>, String> {
+    match agent {
+        Agent::ClaudeCode => Ok([
+            ("fable", "Fable"),
+            ("opus", "Opus"),
+            ("sonnet", "Sonnet"),
+            ("haiku", "Haiku"),
+        ]
+        .map(|(id, name)| Model {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        })
+        .into()),
+        Agent::Codex => {
+            let program = which::which(agent.program())
+                .map_err(|_| format!("{} isn't installed", agent.name()))?;
+            let mut command = Command::new(program);
+            command.args(["debug", "models"]).kill_on_drop(true);
+            hide_console_window(command.as_std_mut());
+            let output = command
+                .output()
+                .await
+                .map_err(|error| format!("couldn't ask Codex for its models: {error}"))?;
+            codex_models(&String::from_utf8_lossy(&output.stdout))
+                .ok_or_else(|| "Codex didn't list its models".into())
+        }
+    }
+}
+
+/// The models Codex shows in its own picker, in its order.
+fn codex_models(catalog: &str) -> Option<Vec<Model>> {
+    let catalog: Value = serde_json::from_str(catalog).ok()?;
+    let mut listed: Vec<&Value> = catalog["models"]
+        .as_array()?
+        .iter()
+        .filter(|model| model["visibility"] == "list")
+        .collect();
+    listed.sort_by_key(|model| model["priority"].as_i64().unwrap_or(i64::MAX));
+    let models: Vec<Model> = listed
+        .into_iter()
+        .filter_map(|model| {
+            let id = model["slug"].as_str()?;
+            Some(Model {
+                id: id.to_owned(),
+                name: model["display_name"].as_str().unwrap_or(id).to_owned(),
+            })
+        })
+        .collect();
+    (!models.is_empty()).then_some(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Agent, Answer, codex_models};
+
+    fn read_all(agent: Agent, lines: &[&str]) -> (Vec<String>, Answer) {
+        let mut answer = Answer::new(agent);
+        let pieces = lines.iter().filter_map(|line| answer.read(line)).collect();
+        (pieces, answer)
+    }
+
+    #[test]
+    fn claude_code_streams_text_and_skips_thinking() {
+        let (pieces, answer) = read_all(
+            Agent::ClaudeCode,
+            &[
+                r#"{"type":"system","subtype":"init","session_id":"s"}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" there"}}}"#,
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there"}"#,
+            ],
+        );
+        assert_eq!(pieces, ["Hi", " there"]);
+        assert_eq!(answer.finish("").unwrap(), "Hi there");
+    }
+
+    #[test]
+    fn claude_code_errors_come_through() {
+        let (_, answer) = read_all(
+            Agent::ClaudeCode,
+            &[r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#],
+        );
+        assert_eq!(
+            answer.finish("").unwrap_err(),
+            "Not logged in · Please run /login"
+        );
+    }
+
+    #[test]
+    fn codex_sends_whole_messages_and_reports_failures() {
+        let (pieces, answer) = read_all(
+            Agent::Codex,
+            &[
+                r#"{"type":"thread.started","thread_id":"t"}"#,
+                r#"{"type":"item.completed","item":{"type":"error","message":"a tool is off"}}"#,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"First."}}"#,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Second."}}"#,
+                r#"{"type":"turn.completed"}"#,
+            ],
+        );
+        assert_eq!(pieces, ["First.", "\n\nSecond."]);
+        assert_eq!(
+            answer.finish("WARNING: noise").unwrap(),
+            "First.\n\nSecond."
+        );
+
+        let (_, failed) = read_all(
+            Agent::Codex,
+            &[r#"{"type":"turn.failed","error":{"message":"usage limit reached"}}"#],
+        );
+        assert_eq!(failed.finish("").unwrap_err(), "usage limit reached");
+    }
+
+    #[test]
+    fn no_answer_shows_the_end_of_the_error_output() {
+        let (_, answer) = read_all(Agent::Codex, &[]);
+        assert_eq!(
+            answer
+                .finish("starting\n\nerror: not signed in\n")
+                .unwrap_err(),
+            "starting error: not signed in"
+        );
+        let (_, silent) = read_all(Agent::ClaudeCode, &[]);
+        assert_eq!(
+            silent.finish("").unwrap_err(),
+            "it stopped without an answer"
+        );
+    }
+
+    #[test]
+    fn codex_models_keep_codex_order_and_skip_hidden_ones() {
+        let models = codex_models(
+            r#"{"models":[
+                {"slug":"b","display_name":"B","visibility":"list","priority":2},
+                {"slug":"hidden","display_name":"H","visibility":"hide","priority":0},
+                {"slug":"a","display_name":"A","visibility":"list","priority":1}
+            ]}"#,
+        )
+        .unwrap();
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(codex_models("not json"), None);
+    }
+}

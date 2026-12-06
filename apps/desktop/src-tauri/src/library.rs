@@ -234,13 +234,22 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category and project on this computer to the connected server, then removes
-    /// them here. Returns how many projects moved.
+    /// Moves every category, project and chat on this computer to the connected server, then
+    /// removes them here. Returns how many projects moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
         let categories = self.local(Method::GET, "/categories", None).await?;
         let projects = self.local_projects().await?;
-        let library = json!({ "categories": categories, "projects": projects });
+        let mut messages = self.local_messages(None).await?;
+        for project in &projects {
+            messages.extend(self.local_messages(Some(id(project)?)).await?);
+        }
+        if !messages.is_empty() {
+            // An older server would skip the chats without a word, and they'd be lost here.
+            self.remote(&server, Method::GET, "/messages", None).await?;
+        }
+        let library =
+            json!({ "categories": categories, "projects": projects, "messages": messages });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
 
@@ -249,6 +258,8 @@ impl Library {
             self.local(Method::DELETE, &format!("/projects/{}", id(project)?), None)
                 .await?;
         }
+        // The general chat has no project to take it along, so it goes on its own.
+        self.local(Method::DELETE, "/messages", None).await?;
         for category in categories.as_array().into_iter().flatten() {
             self.local(
                 Method::DELETE,
@@ -267,6 +278,16 @@ impl Library {
     async fn local_projects(&self) -> Result<Vec<Value>, String> {
         match self.local(Method::GET, "/projects", None).await? {
             Value::Array(projects) => Ok(projects),
+            _ => Err("the local data is damaged".into()),
+        }
+    }
+
+    async fn local_messages(&self, project: Option<&str>) -> Result<Vec<Value>, String> {
+        match self
+            .local(Method::GET, &crate::chat::messages_path(project), None)
+            .await?
+        {
+            Value::Array(messages) => Ok(messages),
             _ => Err("the local data is damaged".into()),
         }
     }
@@ -396,6 +417,7 @@ fn id(item: &Value) -> Result<&str, String> {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::Method;
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
@@ -437,6 +459,16 @@ mod tests {
             !library.seed_local(&library_data()).await.unwrap(),
             "seeds only once"
         );
+        for (project, text) in [(Value::Null, "Hi"), (json!("ml"), "What is a gradient?")] {
+            library
+                .request(
+                    "POST",
+                    "/messages",
+                    Some(&json!({ "projectId": project, "author": "you", "text": text })),
+                )
+                .await
+                .unwrap();
+        }
 
         assert_eq!(
             library
@@ -462,6 +494,18 @@ mod tests {
         let projects = library.request("GET", "/projects", None).await.unwrap();
         assert_eq!(projects[0]["id"], "ml");
         assert_eq!(projects[0]["name"], "ML Engineering");
+        let chat = library
+            .request("GET", "/messages?project=ml", None)
+            .await
+            .unwrap();
+        assert_eq!(chat[0]["text"], "What is a gradient?");
+        let general = library.request("GET", "/messages", None).await.unwrap();
+        assert_eq!(general[0]["text"], "Hi");
+        assert_eq!(
+            library.local(Method::GET, "/messages", None).await.unwrap(),
+            json!([]),
+            "the general chat left this computer too"
+        );
 
         // A second computer with its own projects leaves them in place on a server that has data.
         let other_dir = TempDir::new().unwrap();

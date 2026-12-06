@@ -2391,6 +2391,8 @@ name = "learnshell-agents"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+ "tokio",
  "which",
 ]
 
@@ -2403,6 +2405,7 @@ name = "learnshell-desktop"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "http-body-util",
  "keyring",
  "learnshell-agents",

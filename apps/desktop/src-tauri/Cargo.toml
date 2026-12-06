@@ -21,6 +21,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 http-body-util = "0.1.5"
 keyring = "4.2.0"
 learnshell-agents.workspace = true

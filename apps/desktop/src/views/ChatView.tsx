@@ -1,7 +1,6 @@
 import { Chat } from "../components/Chat";
-import { CHAT } from "../data/sample";
 
-/** The general chat: one agent that can reach every project and change the app. */
+/** The general chat: one agent that can reach every project. */
 export function ChatView() {
-  return <Chat initial={CHAT} placeholder="Ask anything, or tell it what to set up" />;
+  return <Chat project={null} placeholder="Ask anything" />;
 }

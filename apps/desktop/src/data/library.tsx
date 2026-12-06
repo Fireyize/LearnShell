@@ -1,6 +1,6 @@
 // The learner's categories and projects, loaded from wherever the data lives: this computer or the
-// connected server. Ideas, sources, sessions and chats aren't stored yet, so they still come from
-// the sample data, matched by project id.
+// connected server. Ideas, sources and sessions aren't stored yet, so they still come from the
+// sample data, matched by project id.
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { isIconName } from "../icons/Icon";
 import { api, seedLocal } from "../lib/commands";

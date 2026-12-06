@@ -262,6 +262,118 @@ async fn import_keeps_ids_joins_categories_by_name_and_is_all_or_nothing() {
     assert_eq!(categories.as_array().unwrap().len(), 2);
 }
 
+#[tokio::test]
+async fn each_chat_keeps_its_own_messages_and_a_project_takes_its_chat_along() {
+    let (app, _dir) = server(None).await;
+    let (_, category) = call(
+        &app,
+        "POST",
+        "/api/categories",
+        None,
+        Some(json!({ "name": "University" })),
+    )
+    .await;
+    let (_, ml) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        None,
+        Some(project(&category["id"])),
+    )
+    .await;
+    let ml_id = ml["id"].as_str().unwrap();
+
+    for (project_id, text) in [(Value::Null, "Hi"), (json!(ml_id), "What is a gradient?")] {
+        let (status, message) = call(
+            &app,
+            "POST",
+            "/api/messages",
+            None,
+            Some(json!({ "projectId": project_id, "author": "you", "text": text })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert!(message["createdAt"].as_str().unwrap().ends_with('Z'));
+    }
+    let (status, reply) = call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(json!({
+            "projectId": ml_id, "author": "agent", "text": "The direction of steepest ascent.",
+            "agent": "claudeCode", "model": "opus"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(reply["model"], "opus");
+
+    let (_, general) = call(&app, "GET", "/api/messages", None, None).await;
+    assert_eq!(general.as_array().unwrap().len(), 1);
+    assert_eq!(general[0]["text"], "Hi");
+    let uri = format!("/api/messages?project={ml_id}");
+    let (_, chat) = call(&app, "GET", &uri, None, None).await;
+    let authors: Vec<&str> = chat
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["author"].as_str().unwrap())
+        .collect();
+    assert_eq!(authors, ["you", "agent"]);
+
+    for bad in [
+        json!({ "author": "someone", "text": "Hi" }),
+        json!({ "author": "you", "text": "  " }),
+        json!({ "projectId": "nope", "author": "you", "text": "Hi" }),
+    ] {
+        let (status, _) = call(&app, "POST", "/api/messages", None, Some(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    call(
+        &app,
+        "DELETE",
+        &format!("/api/projects/{ml_id}"),
+        None,
+        None,
+    )
+    .await;
+    let (_, chat) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(chat, json!([]));
+
+    let (status, _) = call(&app, "DELETE", "/api/messages", None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, general) = call(&app, "GET", "/api/messages", None, None).await;
+    assert_eq!(general, json!([]));
+}
+
+#[tokio::test]
+async fn import_brings_the_chats_along_with_their_times() {
+    let (app, _dir) = server(None).await;
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let message = |id: &str, project: Value, at: &str| json!({ "id": id, "projectId": project, "author": "you", "text": "Hi", "createdAt": at });
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml],
+        "messages": [
+            message("m2", json!("ml"), "2026-12-02T10:00:00.000Z"),
+            message("m1", json!("ml"), "2026-12-01T10:00:00.000Z"),
+            message("m3", Value::Null, "2026-12-03T10:00:00.000Z"),
+        ]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, chat) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
+    assert_eq!(chat[0]["id"], "m1");
+    assert_eq!(chat[0]["createdAt"], "2026-12-01T10:00:00.000Z");
+    assert_eq!(chat[1]["id"], "m2");
+    let (_, general) = call(&app, "GET", "/api/messages", None, None).await;
+    assert_eq!(general[0]["id"], "m3");
+}
+
 /// A server with a known pairing code, written the way a person might type it.
 async fn pairing_server() -> (Router, String, TempDir) {
     let dir = TempDir::new().unwrap();

@@ -1,5 +1,5 @@
 //! Moves a whole library in at once, for example from the app on a PC to the server. Ids are kept,
-//! so anything that points at a project still finds it.
+//! so anything that points at a project still finds it, and chat messages keep their time.
 
 use std::collections::HashMap;
 
@@ -8,6 +8,7 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 
 use super::{
+    messages::{self, Message},
     projects::{self, Project},
     required,
 };
@@ -20,6 +21,9 @@ const NAME_MAX: usize = 100;
 struct Library {
     categories: Vec<CategoryImport>,
     projects: Vec<Project>,
+    /// Optional, so a library from before chats were stored still imports.
+    #[serde(default)]
+    messages: Vec<Message>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,7 +38,7 @@ pub fn router() -> Router<SqlitePool> {
 
 /// Adds every category and project in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
-/// A project id that already exists here stops the import with 409.
+/// A project or message id that already exists here stops the import with 409.
 async fn import(
     State(db): State<SqlitePool>,
     Json(library): Json<Library>,
@@ -71,6 +75,15 @@ async fn import(
             fields.category_id.clone_from(kept);
         }
         projects::write(&mut *tx, projects::INSERT, id, fields.validated()?)
+            .await
+            .map_err(|error| match error {
+                ApiError::Database(error) => already_here(error),
+                other => other,
+            })?;
+    }
+
+    for message in library.messages {
+        messages::import(&mut *tx, message)
             .await
             .map_err(|error| match error {
                 ApiError::Database(error) => already_here(error),

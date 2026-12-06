@@ -3,12 +3,16 @@
 //! LearnShell never reads, copies or stores an agent's login. It only starts the
 //! official program, which uses its own sign-in.
 
+mod reply;
+
 use std::{path::Path, process::Command};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+pub use reply::{Model, Turn, models, reply};
 
 /// A coding agent LearnShell can teach with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Agent {
     ClaudeCode,
@@ -25,6 +29,15 @@ impl Agent {
         match self {
             Self::ClaudeCode => "claude",
             Self::Codex => "codex",
+        }
+    }
+
+    /// The name people know it by.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
         }
     }
 }

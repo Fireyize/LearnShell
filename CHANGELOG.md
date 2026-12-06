@@ -2,6 +2,11 @@
 
 All notable changes to LearnShell are listed here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- The chats talk to real agents: Claude Code or Codex on this computer, with their own sign-in. Claude Code's answer appears as it's written. Pick the agent and model under the chat box.
+- Chats are saved, the general one and each project's own, on this computer or on your server, and they move along with "Move to server". The server needs this version for it.
+
 ## [0.1.0] - 2026-12-06
 
 - The first release: a clickable prototype of the desktop app for Windows, with the plan, the chat, projects with their idea graph, lessons and Settings. Ideas, sources, sessions and chats are still sample data.

@@ -1,13 +1,19 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
+mod chat;
 mod library;
 mod update;
 
-use learnshell_agents::AgentStatus;
+use std::path::PathBuf;
+
+use learnshell_agents::{Agent, AgentStatus, Model};
 use library::{Library, Status};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, ipc::Channel};
 use update::{Available, Pending};
+
+/// The empty folder agents start in, so they find none of the owner's projects there.
+struct AgentFolder(PathBuf);
 
 /// The app version, shown in settings and used by the update check.
 #[tauri::command]
@@ -22,6 +28,47 @@ async fn detect_agents() -> Result<Vec<AgentStatus>, String> {
     tauri::async_runtime::spawn_blocking(learnshell_agents::detect_all)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// The models to offer for `agent`.
+#[tauri::command]
+async fn agent_models(agent: Agent) -> Result<Vec<Model>, String> {
+    learnshell_agents::models(agent).await
+}
+
+/// One chat's messages, oldest first. No project means the general chat.
+#[tauri::command]
+async fn chat_messages(
+    library: State<'_, Library>,
+    project: Option<String>,
+) -> Result<Value, String> {
+    library
+        .request("GET", &chat::messages_path(project.as_deref()), None)
+        .await
+}
+
+/// Saves the learner's message, lets the agent answer on this computer, sends each piece of the
+/// answer through `on_text` as it arrives, and returns the saved answer.
+#[tauri::command]
+async fn chat_send(
+    library: State<'_, Library>,
+    folder: State<'_, AgentFolder>,
+    project: Option<String>,
+    text: String,
+    agent: Agent,
+    model: String,
+    on_text: Channel<String>,
+) -> Result<Value, String> {
+    let message = chat::Message {
+        project,
+        text,
+        agent,
+        model,
+    };
+    chat::send(&library, &folder.0, message, |text| {
+        let _ = on_text.send(text.to_owned());
+    })
+    .await
 }
 
 /// Sends a request to the LearnShell API, on this computer or on the connected server.
@@ -95,11 +142,17 @@ pub fn run() {
             let app_dir = app.path().app_data_dir()?;
             let library = tauri::async_runtime::block_on(Library::open(&app_dir))?;
             app.manage(library);
+            let agent_folder = app_dir.join("agents");
+            std::fs::create_dir_all(&agent_folder)?;
+            app.manage(AgentFolder(agent_folder));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
             detect_agents,
+            agent_models,
+            chat_messages,
+            chat_send,
             api,
             seed_local,
             server_status,

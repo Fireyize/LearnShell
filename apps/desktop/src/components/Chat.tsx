@@ -1,44 +1,79 @@
-import { useState } from "react";
-import { CHAT_MODEL, type ChatMessage } from "../data/sample";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { setAgentChoice, useAgentChoice, type AgentChoice, type AgentOption } from "../lib/agentChoice";
+import { useChat } from "../lib/chats";
+import { AGENT_NAMES } from "../lib/commands";
 
 interface ChatProps {
-  initial: ChatMessage[];
+  /** The project whose chat this is; `null` for the general chat. */
+  project: string | null;
   placeholder: string;
   /** Narrow side panel instead of a full page. */
   compact?: boolean;
 }
 
-/** A conversation with an agent: the messages, then a box to write in. */
-export function Chat({ initial, placeholder, compact = false }: ChatProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>(initial);
-  const [draft, setDraft] = useState("");
+/** How close to the bottom counts as reading the newest message, so new text keeps it in view. */
+const STICK_PX = 80;
 
-  const send = () => {
+/** A conversation with an agent: the messages, then a box to write in. */
+export function Chat({ project, placeholder, compact = false }: ChatProps) {
+  const { messages, reply, error, send } = useChat(project);
+  const { options, choice } = useAgentChoice();
+  const [draft, setDraft] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const busy = reply !== null;
+
+  const submit = () => {
     const text = draft.trim();
-    if (!text) return;
-    setMessages((previous) => [...previous, { from: "you", text }]);
+    if (!text || busy || !choice) return;
     setDraft("");
+    stick.current = true;
+    void send(text, choice.agent, choice.model);
   };
+
+  // Keep the newest text in view while it arrives, unless the learner scrolled up to read.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && stick.current) element.scrollTop = element.scrollHeight;
+  }, [messages, reply, error]);
+
+  // Another chat opens at its newest message.
+  useEffect(() => {
+    stick.current = true;
+  }, [project]);
 
   const width = compact ? "px-4" : "mx-auto w-full max-w-3xl px-8";
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-y-auto">
+      <div
+        ref={scroller}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX;
+        }}
+        className="flex-1 overflow-y-auto"
+      >
         <div
           className={`flex flex-col leading-relaxed ${width} ${compact ? "gap-4 py-5" : "gap-6 py-10 text-base"}`}
         >
-          {messages.map((message, index) =>
-            message.from === "you" ? (
-              <p key={index} className="ml-auto max-w-[85%] animate-rise rounded-2xl bg-hover px-4 py-2.5">
+          {messages?.map((message, index) =>
+            message.author === "you" ? (
+              <p
+                key={index}
+                className="ml-auto max-w-[85%] animate-rise rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap"
+              >
                 {message.text}
               </p>
             ) : (
-              <p key={index} className="animate-rise">
-                {message.text}
-              </p>
+              <Answer key={index} text={message.text} />
             ),
           )}
+          {reply === "" && <p className="animate-pulse text-faint">Thinking…</p>}
+          {reply && <Answer text={reply} />}
+          {error && <p className="animate-rise text-muted">{error}</p>}
         </div>
       </div>
       <div className={`${width} ${compact ? "pb-4" : "pb-8"}`}>
@@ -49,7 +84,7 @@ export function Chat({ initial, placeholder, compact = false }: ChatProps) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
-                send();
+                submit();
               }
             }}
             placeholder={placeholder}
@@ -57,8 +92,8 @@ export function Chat({ initial, placeholder, compact = false }: ChatProps) {
               compact ? "min-h-16" : "min-h-20 text-base"
             }`}
           />
-          <div className="flex justify-between gap-3 px-4 pb-3 text-xs text-faint">
-            <span className="truncate">{CHAT_MODEL}</span>
+          <div className="flex items-center justify-between gap-3 px-4 pb-3 text-xs text-faint">
+            <AgentPicker options={options} choice={choice} />
             {!compact && (
               <span className="shrink-0">
                 <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
@@ -67,6 +102,80 @@ export function Chat({ initial, placeholder, compact = false }: ChatProps) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="markdown animate-rise">
+      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+    </div>
+  );
+}
+
+/** The agent and model under the chat box; clicking it lists the others to pick from. */
+function AgentPicker({ options, choice }: { options: AgentOption[] | null; choice: AgentChoice | null }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (!options) return <span>Looking for agents…</span>;
+  if (!choice) return <span>No agent found. Install Claude Code or Codex and sign in.</span>;
+
+  const modelName = (option: AgentOption | undefined, id: string) =>
+    option?.models.find((model) => model.id === id)?.name ?? id;
+  const current = options.find((option) => option.agent === choice.agent);
+
+  return (
+    <div ref={root} className="relative min-w-0">
+      <button
+        onClick={() => setOpen((value) => !value)}
+        className="truncate rounded transition-colors hover:text-text"
+      >
+        {AGENT_NAMES[choice.agent]} · {modelName(current, choice.model)}
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-0 z-10 mb-2 w-56 animate-pop rounded-xl border border-line bg-raised p-1.5 text-sm text-text shadow-2xl shadow-black">
+          {options.map((option) => (
+            <div key={option.agent} className="py-1">
+              <p className="px-2.5 pb-1 text-xs text-faint">{AGENT_NAMES[option.agent]}</p>
+              {option.models.map((model) => {
+                const active = option.agent === choice.agent && model.id === choice.model;
+                return (
+                  <button
+                    key={model.id}
+                    onClick={() => {
+                      setAgentChoice({ agent: option.agent, model: model.id });
+                      setOpen(false);
+                    }}
+                    className={`block w-full rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-hover ${
+                      active ? "bg-hover" : "text-muted"
+                    }`}
+                  >
+                    {model.name}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

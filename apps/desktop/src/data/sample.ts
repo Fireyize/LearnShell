@@ -56,11 +56,6 @@ export interface Session {
   minutes: number;
 }
 
-export interface ChatMessage {
-  from: "you" | "agent";
-  text: string;
-}
-
 export const CATEGORIES = ["University", "Programming"];
 
 export const PROJECTS: Project[] = [
@@ -277,36 +272,6 @@ export const SESSIONS: Session[] = [
   session(20, "os", "Practice exam 2", "Practice exam", 60),
   session(21, "os", "Processes and threads", "Review", 15),
 ];
-
-/** The agent and model the general chat runs on. */
-export const CHAT_MODEL = "Claude Code · Opus 5.5";
-
-export const CHAT: ChatMessage[] = [
-  {
-    from: "you",
-    text: "I put my Databases lecture slides in Downloads. Make a project for the exam on the 22nd.",
-  },
-  {
-    from: "agent",
-    text: "Done. Databases is under University now, with the exam on Tue 22 Dec. I added the 9 slide decks as sources and found 4 core ideas so far. Should I fit it into your plan?",
-  },
-  { from: "you", text: "Yes, but keep ML first. That exam is the closest." },
-  {
-    from: "agent",
-    text: "Got it. ML Engineering stays first every day until Mon 14 Dec. Databases starts with short reviews and takes over after your Statistics exam.",
-  },
-];
-
-/** Each project's own chat, for changing its tree, sources and practice material. */
-export const PROJECT_CHAT: Record<string, ChatMessage[]> = {
-  ml: [
-    { from: "you", text: "Chain rule keeps slipping. Does it have enough practice material?" },
-    {
-      from: "agent",
-      text: "Only two problems so far. I found six more in Lecture 07 and added them to Chain rule, so your next review has fresh ones.",
-    },
-  ],
-};
 
 /** Lesson openings written out for the prototype; other ideas get a placeholder. */
 export const LESSON_TEXT: Record<string, { paragraphs: string[]; question: string }> = {

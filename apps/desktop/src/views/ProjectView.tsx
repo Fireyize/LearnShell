@@ -3,7 +3,7 @@ import { ExamFacts } from "../components/ExamFacts";
 import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
 import { Icon, type IconName } from "../icons/Icon";
-import { PROJECT_CHAT, type Project, type Source, type SourceKind } from "../data/sample";
+import type { Project, Source, SourceKind } from "../data/sample";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import { useFileDrop } from "../lib/useFileDrop";
 import { usePanelWidth } from "../lib/usePanelWidth";
@@ -76,11 +76,7 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
 
       <aside className="relative shrink-0 border-l border-line" style={{ width: chat.width }}>
         <ResizeHandle edge="left" onPointerDown={chat.startDrag} />
-        <Chat
-          initial={PROJECT_CHAT[project.id] ?? []}
-          placeholder="Change the tree, add material, ask anything"
-          compact
-        />
+        <Chat project={project.id} placeholder="Ask about this project" compact />
       </aside>
 
       {dragging && (

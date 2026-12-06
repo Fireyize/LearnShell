@@ -3,6 +3,7 @@
 mod categories;
 mod device;
 mod import;
+mod messages;
 mod projects;
 
 use axum::Router;
@@ -15,6 +16,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new()
         .merge(categories::router())
         .merge(projects::router())
+        .merge(messages::router())
         .merge(import::router())
         .merge(device::router())
 }
