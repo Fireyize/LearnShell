@@ -370,6 +370,10 @@ fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
     if status == 401 {
         return Err("the server doesn't accept this access key".into());
     }
+    // The server's own "not found" comes with a message; a bare 404 means it lacks the route.
+    if status == 404 && bytes.is_empty() {
+        return Err("the server doesn't know this yet. Update it to the newest version".into());
+    }
     let message = serde_json::from_slice::<Value>(bytes)
         .ok()
         .and_then(|json| json["error"].as_str().map(str::to_owned));
@@ -512,6 +516,14 @@ mod tests {
         assert_eq!(
             answer(401, b"").unwrap_err(),
             "the server doesn't accept this access key"
+        );
+        assert_eq!(
+            answer(404, b"").unwrap_err(),
+            "the server doesn't know this yet. Update it to the newest version"
+        );
+        assert_eq!(
+            answer(404, br#"{"error":"not found"}"#).unwrap_err(),
+            "not found"
         );
         assert_eq!(
             answer(502, b"Bad Gateway").unwrap_err(),

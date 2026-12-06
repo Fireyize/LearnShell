@@ -357,6 +357,42 @@ async fn a_wrong_code_is_answered_slowly_and_the_right_one_still_works() {
 }
 
 #[tokio::test]
+async fn a_connected_device_shows_the_code_that_pairs_the_next_one() {
+    let (app, code, _dir) = pairing_server().await;
+    assert_eq!(
+        call(&app, "GET", "/api/pairing-code", None, None).await.0,
+        StatusCode::UNAUTHORIZED,
+        "only connected devices see the code"
+    );
+    let (_, paired) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": code, "name": "Laptop" })),
+    )
+    .await;
+    let laptop_key = paired["key"].as_str().unwrap();
+
+    let (status, shown) = call(&app, "GET", "/api/pairing-code", Some(laptop_key), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let next = shown["code"].as_str().unwrap().to_owned();
+    assert_ne!(next.to_lowercase(), code, "the used code is gone");
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": next, "name": "Phone" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the shown code pairs a new device");
+    let (_, shown) = call(&app, "GET", "/api/pairing-code", Some(laptop_key), None).await;
+    assert_ne!(shown["code"], next, "and then a fresh one is shown");
+}
+
+#[tokio::test]
 async fn a_device_can_remove_its_own_key() {
     let (app, code, _dir) = pairing_server().await;
     let (_, paired) = call(

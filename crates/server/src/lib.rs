@@ -14,9 +14,8 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 /// Builds the HTTP router. `/` shows a browser how to connect the app, `/health` is open so
-/// monitors can reach it, and `/pair` so a new device
-/// can trade `pairing_code` for its own key. `/api` needs `access_key` or a device key when an
-/// access key is set.
+/// monitors can reach it, and `/pair` so a new device can trade `pairing_code` for its own key.
+/// `/api` needs `access_key` or a device key when an access key is set.
 pub fn app(
     db: SqlitePool,
     access_key: Option<&str>,
@@ -26,13 +25,15 @@ pub fn app(
         main: access_key.map(Arc::from),
         db: db.clone(),
     };
+    let pairing = pairing::Pairing::new(db.clone(), pairing_code);
     let api = api::router()
-        .with_state(db.clone())
+        .with_state(db)
+        .merge(pairing.keyed_router())
         .layer(middleware::from_fn_with_state(keys, auth::require_key));
     Router::new()
         .route("/", get(home))
         .route("/health", get(health))
-        .merge(pairing::router(db, pairing_code))
+        .merge(pairing.open_router())
         .nest("/api", api)
 }
 

@@ -1,6 +1,7 @@
-//! Pairing: a new device trades a short code from the server's log for its own access key, so
-//! nobody has to copy the long key by hand. A code works until a device uses it; then the log gets
-//! a fresh one. Guessing is too slow to work: the server answers one wrong code per second.
+//! Pairing: a new device trades a short code for its own access key, so nobody has to copy the
+//! long key by hand. The code is in the server's log, and a device that is already connected can
+//! show it too. A code works until a device uses it; then the log gets a fresh one. Guessing is too
+//! slow to work: the server answers one wrong code per second.
 
 use std::{
     fmt::{self, Write as _},
@@ -8,7 +9,11 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    routing::{get, post},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -28,6 +33,7 @@ const LENGTH: usize = 8;
 /// at one per second would take tens of thousands of years.
 const WRONG_CODE_DELAY: Duration = Duration::from_secs(1);
 const WRONG_CODE: &str = "that pairing code is wrong. Use the newest one in the server's log";
+const NO_PAIRING: &str = "this server has no access key, so it doesn't pair devices";
 
 /// The current pairing code.
 pub struct Code {
@@ -67,8 +73,9 @@ impl fmt::Display for Code {
     }
 }
 
+/// The pairing code, shared by the open `/pair` route and the keyed route that shows it.
 #[derive(Clone)]
-struct Pairing {
+pub(crate) struct Pairing {
     db: SqlitePool,
     /// Every attempt holds this lock, so wrong guesses queue up behind the delay.
     code: Arc<Mutex<Option<Code>>>,
@@ -86,13 +93,49 @@ struct Paired {
     key: String,
 }
 
-pub fn router(db: SqlitePool, code: Option<Code>) -> Router {
-    Router::new()
-        .route("/pair", post(pair))
-        .with_state(Pairing {
+#[derive(Serialize)]
+struct CurrentCode {
+    code: String,
+}
+
+impl Pairing {
+    pub(crate) fn new(db: SqlitePool, code: Option<Code>) -> Self {
+        Self {
             db,
             code: Arc::new(Mutex::new(code)),
+        }
+    }
+
+    /// `/pair`, open to every device that brings the code.
+    pub(crate) fn open_router(&self) -> Router {
+        Router::new()
+            .route("/pair", post(pair))
+            .with_state(self.clone())
+    }
+
+    /// `/pairing-code`, for devices that are connected already. It goes under `/api`, behind the
+    /// key.
+    pub(crate) fn keyed_router(&self) -> Router {
+        Router::new()
+            .route("/pairing-code", get(current_code))
+            .with_state(self.clone())
+    }
+}
+
+/// The code that pairs the next device, so a connected app can show it and nobody has to open
+/// the server's log. It's the same code as the newest one in the log.
+async fn current_code(State(pairing): State<Pairing>) -> Result<Json<CurrentCode>, ApiError> {
+    pairing
+        .code
+        .lock()
+        .await
+        .as_ref()
+        .map(|code| {
+            Json(CurrentCode {
+                code: code.to_string(),
+            })
         })
+        .ok_or(ApiError::Forbidden(NO_PAIRING))
 }
 
 /// Trades the pairing code for a new device key. The key is shown only here; the server keeps

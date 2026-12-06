@@ -8,6 +8,7 @@ import {
   detectAgents,
   disconnectServer,
   moveToServer,
+  pairingCode,
   serverStatus,
   type AgentStatus,
   type ServerStatus,
@@ -169,6 +170,7 @@ function ServerSection() {
         <>
           <Row label="Address" value={status.address ?? ""} />
           <Row label="Status" value={status.problem ?? "connected"} />
+          <AddDevice disabled={busy || status.problem !== null} />
           {status.localProjects > 0 && (
             <Row
               label={
@@ -195,7 +197,7 @@ function ServerSection() {
               label={
                 <Labelled
                   text="Disconnect?"
-                  hint="Your projects stay on the server. Connecting again needs a new code from its log."
+                  hint="Your projects stay on the server. Connecting again needs a new pairing code."
                 />
               }
             >
@@ -231,12 +233,73 @@ function ServerSection() {
   );
 }
 
+/**
+ * Shows the code that connects another computer or phone to this server, so only the first device
+ * needs the server's log.
+ */
+function AddDevice({ disabled }: { disabled: boolean }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const shown = code !== null;
+
+  // Once a device uses the code, the server makes a fresh one, so the shown code stays one that works.
+  useEffect(() => {
+    if (!shown) return;
+    const timer = setInterval(() => pairingCode().then(setCode, () => {}), 3000);
+    return () => clearInterval(timer);
+  }, [shown]);
+
+  const show = () => {
+    setError(null);
+    pairingCode().then(setCode, (reason) => setError(String(reason)));
+  };
+
+  const copy = () => {
+    if (!code) return;
+    void navigator.clipboard.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  if (!shown) {
+    return (
+      <Row label={<Labelled text="Add a device" hint={error ?? "Shows a code that connects another computer or phone."} />}>
+        <button type="button" disabled={disabled} onClick={show} className={BUTTON}>
+          Show code
+        </button>
+      </Row>
+    );
+  }
+
+  return (
+    <Row
+      label={
+        <Labelled
+          text={<span className="animate-fade font-mono text-base tracking-widest">{code}</span>}
+          hint="On the new device, enter this server's address and this code. It works once."
+        />
+      }
+    >
+      <div className="flex gap-2">
+        <button type="button" onClick={copy} className={BUTTON}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button type="button" onClick={() => setCode(null)} className={BUTTON}>
+          Done
+        </button>
+      </div>
+    </Row>
+  );
+}
+
 function projects(count: number) {
   return `${count} ${count === 1 ? "project" : "projects"}`;
 }
 
 /** A row label with a quieter line of explanation under it. */
-function Labelled({ text, hint }: { text: string; hint: string }) {
+function Labelled({ text, hint }: { text: ReactNode; hint: string }) {
   return (
     <span>
       {text}

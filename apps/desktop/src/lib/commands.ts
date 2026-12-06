@@ -64,3 +64,8 @@ export function disconnectServer(): Promise<void> {
 export function moveToServer(): Promise<number> {
   return invoke("move_to_server");
 }
+
+/** The code that pairs another device with the connected server: the newest one in its log. */
+export async function pairingCode(): Promise<string> {
+  return (await api<{ code: string }>("GET", "/pairing-code")).code;
+}
