@@ -1,17 +1,13 @@
 import { useState } from "react";
-import { PROJECTS } from "../data/sample";
+import { useLibrary } from "../data/library";
 import type { OpenLesson, View } from "../view";
 
 type Hit = { label: string; detail: string } & ({ view: View } | { lesson: OpenLesson });
 
-const HITS: Hit[] = [
+const SCREENS: Hit[] = [
   { label: "Plan", detail: "", view: { kind: "plan" } },
   { label: "Chat", detail: "", view: { kind: "chat" } },
   { label: "Settings", detail: "", view: { kind: "settings" } },
-  ...PROJECTS.map((project): Hit => ({ label: project.name, detail: project.category, view: { kind: "project", id: project.id } })),
-  ...PROJECTS.flatMap((project) =>
-    project.ideas.map((idea): Hit => ({ label: idea.label, detail: project.name, lesson: { project: project.id, title: idea.label } })),
-  ),
 ];
 
 const MAX_HITS = 8;
@@ -24,9 +20,16 @@ interface CommandPaletteProps {
 
 /** Ctrl+K: type to jump to any screen, project or lesson. */
 export function CommandPalette({ onNavigate, onOpenLesson, onClose }: CommandPaletteProps) {
+  const { projects } = useLibrary();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const hits = HITS.filter((hit) => hit.label.toLowerCase().includes(query.toLowerCase())).slice(0, MAX_HITS);
+  const hits = [
+    ...SCREENS,
+    ...projects.map((project): Hit => ({ label: project.name, detail: project.category, view: { kind: "project", id: project.id } })),
+    ...projects.flatMap((project) =>
+      project.ideas.map((idea): Hit => ({ label: idea.label, detail: project.name, lesson: { project: project.id, title: idea.label } })),
+    ),
+  ].filter((hit) => hit.label.toLowerCase().includes(query.toLowerCase())).slice(0, MAX_HITS);
 
   const choose = (hit: Hit | undefined) => {
     if (!hit) return;

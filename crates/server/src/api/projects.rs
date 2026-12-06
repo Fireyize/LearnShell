@@ -8,7 +8,7 @@ use axum::{
 };
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 
 use super::{new_id, optional, required};
 use crate::error::{ApiError, is_foreign_key_violation};
@@ -26,17 +26,17 @@ macro_rules! columns {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Project {
-    id: String,
+pub(super) struct Project {
+    pub(super) id: String,
     #[serde(flatten)]
-    fields: ProjectInput,
+    pub(super) fields: ProjectInput,
 }
 
 /// What a client sends to create or replace a project.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ProjectInput {
-    category_id: String,
+pub(super) struct ProjectInput {
+    pub(super) category_id: String,
     name: String,
     /// An icon name the app knows, for example `brain`.
     icon: String,
@@ -48,7 +48,7 @@ struct ProjectInput {
 
 /// What the learner needs to know about an exam; the format decides how to prepare.
 #[derive(Debug, Serialize, Deserialize)]
-struct Exam {
+pub(super) struct Exam {
     date: NaiveDate,
     #[serde(default)]
     professor: String,
@@ -100,7 +100,7 @@ impl From<ProjectRow> for Project {
 
 impl ProjectInput {
     /// Trims every field and rejects what the app couldn't show.
-    fn validated(self) -> Result<Self, ApiError> {
+    pub(super) fn validated(self) -> Result<Self, ApiError> {
         let color = self.color.trim().to_ascii_lowercase();
         let is_hex = color.len() == 7
             && color.starts_with('#')
@@ -167,13 +167,7 @@ async fn create(
     State(db): State<SqlitePool>,
     Json(input): Json<ProjectInput>,
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
-    let sql = concat!(
-        "INSERT INTO projects (",
-        columns!(),
-        ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING ",
-        columns!()
-    );
-    let project = write(&db, sql, new_id(), input.validated()?)
+    let project = write(&db, INSERT, new_id(), input.validated()?)
         .await?
         .ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(project)))
@@ -196,9 +190,17 @@ async fn update(
         .ok_or(ApiError::NotFound)
 }
 
+/// The insert that `create` and the import share.
+pub(super) const INSERT: &str = concat!(
+    "INSERT INTO projects (",
+    columns!(),
+    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING ",
+    columns!()
+);
+
 /// Runs an insert or update whose eleven parameters are the id and the project's columns in order.
-async fn write(
-    db: &SqlitePool,
+pub(super) async fn write<'c>(
+    db: impl SqliteExecutor<'c>,
     sql: &'static str,
     id: String,
     input: ProjectInput,

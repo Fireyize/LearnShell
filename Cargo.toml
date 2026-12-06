@@ -12,6 +12,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 [workspace.dependencies]
 learnshell-agents = { path = "crates/agents" }
 learnshell-core = { path = "crates/core" }
+learnshell-server = { path = "crates/server" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

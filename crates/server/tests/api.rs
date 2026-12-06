@@ -212,3 +212,52 @@ async fn category_with_projects_cannot_be_deleted() {
         StatusCode::CONFLICT
     );
 }
+
+#[tokio::test]
+async fn import_keeps_ids_joins_categories_by_name_and_is_all_or_nothing() {
+    let (app, _dir) = server(None).await;
+    let (_, existing) = call(
+        &app,
+        "POST",
+        "/api/categories",
+        None,
+        Some(json!({ "name": "University" })),
+    )
+    .await;
+
+    let mut ml = project(&json!("local-university"));
+    ml["id"] = json!("ml");
+    let mut rust = project(&json!("local-programming"));
+    rust["id"] = json!("rs");
+    rust["name"] = json!("Rust");
+    let library = json!({
+        "categories": [
+            { "id": "local-university", "name": "University" },
+            { "id": "local-programming", "name": "Programming" }
+        ],
+        "projects": [ml, rust]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library.clone())).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, categories) = call(&app, "GET", "/api/categories", None, None).await;
+    let names: Vec<&str> = categories
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["University", "Programming"]);
+    let (_, ml) = call(&app, "GET", "/api/projects/ml", None, None).await;
+    assert_eq!(ml["categoryId"], existing["id"]);
+    let (_, rust) = call(&app, "GET", "/api/projects/rs", None, None).await;
+    assert_eq!(rust["categoryId"], "local-programming");
+
+    // The same projects again: nothing is added, not even the new category.
+    let mut again = library;
+    again["categories"] = json!([{ "id": "local-other", "name": "Other" }]);
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(again)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, categories) = call(&app, "GET", "/api/categories", None, None).await;
+    assert_eq!(categories.as_array().unwrap().len(), 2);
+}

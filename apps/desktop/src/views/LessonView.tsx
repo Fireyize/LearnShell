@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { LESSON_TEXT, projectById } from "../data/sample";
+import { useLibrary } from "../data/library";
+import { LESSON_TEXT } from "../data/sample";
 import type { OpenLesson } from "../view";
 
 interface LessonViewProps {
@@ -12,6 +13,7 @@ export function LessonView({ lesson }: LessonViewProps) {
     paragraphs: [`The lesson on ${lesson.title} starts here.`],
     question: "The agent's first question appears here.",
   };
+  const project = useLibrary().projectById(lesson.project);
   const [answers, setAnswers] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const listening = useHeldKey("Alt");
@@ -30,7 +32,7 @@ export function LessonView({ lesson }: LessonViewProps) {
     <section className="fixed inset-0 z-10 flex animate-fade flex-col bg-bg">
       <div className="flex items-center justify-between px-5 py-3 text-xs text-faint">
         <span>
-          {projectById(lesson.project).name} · {lesson.title}
+          {project ? `${project.name} · ${lesson.title}` : lesson.title}
         </span>
         <span>
           <kbd>Esc</kbd> to leave

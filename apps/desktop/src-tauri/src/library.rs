@@ -1,0 +1,441 @@
+//! Where the app's data lives: in a store inside the app on this computer, or on the owner's
+//! LearnShell server once one is connected. Every request from the screens goes through here, so
+//! the server's access key never reaches them.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, header},
+};
+use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+/// Where the access key is kept in the system's credential store (Windows Credential Manager).
+const KEYRING_SERVICE: &str = "LearnShell";
+const KEYRING_USER: &str = "server access key";
+/// Remembers the connected server's address next to the local data. Holds no secret.
+const SERVER_FILE: &str = "server.json";
+
+pub struct Library {
+    /// The same server code as on the home server, run inside the app without a network port.
+    local: Router,
+    /// True until the first data has been offered to a local store created on this start.
+    local_is_new: AtomicBool,
+    server_file: PathBuf,
+    server: RwLock<Option<Server>>,
+    http: reqwest::Client,
+}
+
+#[derive(Clone)]
+struct Server {
+    address: String,
+    key: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedServer {
+    address: String,
+}
+
+/// What Settings shows about where the data lives.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// The connected server, or `None` while the data stays on this computer.
+    address: Option<String>,
+    /// Why the connected server can't be used right now.
+    problem: Option<String>,
+    /// How many projects are still on this computer, ready to move to the server.
+    local_projects: usize,
+}
+
+impl Library {
+    /// Opens the store in `app_dir` and reconnects the server saved there, if any.
+    ///
+    /// # Errors
+    /// If the local database can't be opened or the HTTP client can't start.
+    pub async fn open(app_dir: &Path) -> Result<Self, String> {
+        let data_dir = app_dir.join("data");
+        let local_is_new = !data_dir.join(learnshell_server::db::FILE_NAME).exists();
+        let db = learnshell_server::db::open(&data_dir)
+            .await
+            .map_err(|error| {
+                format!("couldn't open the data in {}: {error}", data_dir.display())
+            })?;
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let server_file = app_dir.join(SERVER_FILE);
+        let server = saved_server(&server_file);
+        Ok(Self {
+            local: learnshell_server::app(db, None),
+            local_is_new: AtomicBool::new(local_is_new),
+            server_file,
+            server: RwLock::new(server),
+            http,
+        })
+    }
+
+    /// Sends an API request to wherever the data lives. `path` is below `/api`, like `/projects`.
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let method = Method::from_bytes(method.as_bytes()).map_err(|error| error.to_string())?;
+        match self.server() {
+            Some(server) => self.remote(&server, method, path, body).await,
+            None => self.local(method, path, body).await,
+        }
+    }
+
+    /// Fills a store created on this start with `library`, once. Returns whether it did.
+    pub async fn seed_local(&self, library: &Value) -> Result<bool, String> {
+        if !self.local_is_new.swap(false, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        self.local(Method::POST, "/import", Some(library)).await?;
+        Ok(true)
+    }
+
+    pub async fn status(&self) -> Result<Status, String> {
+        let local_projects = self.local_projects().await?.len();
+        let server = self.server();
+        let problem = match &server {
+            Some(server) => self
+                .remote(server, Method::GET, "/categories", None)
+                .await
+                .err(),
+            None => None,
+        };
+        Ok(Status {
+            address: server.map(|server| server.address),
+            problem,
+            local_projects,
+        })
+    }
+
+    /// Checks that `address` is a LearnShell server that accepts `key`, then keeps using it.
+    pub async fn connect(&self, address: &str, key: &str) -> Result<(), String> {
+        let server = self.checked(address, key).await?;
+        key_entry()?
+            .set_password(&server.key)
+            .map_err(|error| format!("couldn't save the key: {error}"))?;
+        let saved = serde_json::to_string_pretty(&SavedServer {
+            address: server.address.clone(),
+        })
+        .map_err(|error| error.to_string())?;
+        std::fs::write(&self.server_file, saved)
+            .map_err(|error| format!("couldn't save the address: {error}"))?;
+        *self.server.write().expect("server lock") = Some(server);
+        Ok(())
+    }
+
+    /// The server at `address`, once it has answered like a LearnShell server that accepts `key`.
+    async fn checked(&self, address: &str, key: &str) -> Result<Server, String> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err("enter the access key".into());
+        }
+        let server = Server {
+            address: normalized(address)?,
+            key: key.to_owned(),
+        };
+        let health: Option<Value> = match self
+            .http
+            .get(format!("{}/health", server.address))
+            .send()
+            .await
+        {
+            Ok(response) => response.json().await.ok(),
+            Err(error) => return Err(unreachable(&error)),
+        };
+        if health.is_none_or(|health| health["status"] != "ok") {
+            return Err("that address doesn't answer like a LearnShell server".into());
+        }
+        self.remote(&server, Method::GET, "/categories", None)
+            .await?;
+        Ok(server)
+    }
+
+    /// Forgets the server and its key. The app goes back to the data on this computer.
+    pub fn disconnect(&self) -> Result<(), String> {
+        match key_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(error) => return Err(format!("couldn't remove the key: {error}")),
+        }
+        match std::fs::remove_file(&self.server_file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("couldn't remove the address: {error}")),
+        }
+        *self.server.write().expect("server lock") = None;
+        Ok(())
+    }
+
+    /// Moves every category and project on this computer to the connected server, then removes
+    /// them here. Returns how many projects moved.
+    pub async fn move_to_server(&self) -> Result<usize, String> {
+        let server = self.server().ok_or("connect a server first")?;
+        let categories = self.local(Method::GET, "/categories", None).await?;
+        let projects = self.local_projects().await?;
+        let library = json!({ "categories": categories, "projects": projects });
+        self.remote(&server, Method::POST, "/import", Some(&library))
+            .await?;
+
+        // The server holds everything now, so this computer stops keeping a second copy.
+        for project in &projects {
+            self.local(Method::DELETE, &format!("/projects/{}", id(project)?), None)
+                .await?;
+        }
+        for category in categories.as_array().into_iter().flatten() {
+            self.local(
+                Method::DELETE,
+                &format!("/categories/{}", id(category)?),
+                None,
+            )
+            .await?;
+        }
+        Ok(projects.len())
+    }
+
+    fn server(&self) -> Option<Server> {
+        self.server.read().expect("server lock").clone()
+    }
+
+    async fn local_projects(&self) -> Result<Vec<Value>, String> {
+        match self.local(Method::GET, "/projects", None).await? {
+            Value::Array(projects) => Ok(projects),
+            _ => Err("the local data is damaged".into()),
+        }
+    }
+
+    async fn local(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api{path}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+            .map_err(|error| error.to_string())?;
+        let response = match self.local.clone().oneshot(request).await {
+            Ok(response) => response,
+            Err(never) => match never {},
+        };
+        let status = response.status().as_u16();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .map_err(|error| error.to_string())?
+            .to_bytes();
+        answer(status, &bytes)
+    }
+
+    async fn remote(
+        &self,
+        server: &Server,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
+        let mut request = self
+            .http
+            .request(method, format!("{}/api{path}", server.address))
+            .bearer_auth(&server.key);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await.map_err(|error| unreachable(&error))?;
+        let status = response.status().as_u16();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| unreachable(&error))?;
+        answer(status, &bytes)
+    }
+}
+
+/// The server saved by an earlier `connect`, if both its address and its key are still there.
+fn saved_server(server_file: &Path) -> Option<Server> {
+    let saved: SavedServer = serde_json::from_slice(&std::fs::read(server_file).ok()?).ok()?;
+    let key = key_entry().ok()?.get_password().ok()?;
+    Some(Server {
+        address: saved.address,
+        key,
+    })
+}
+
+fn key_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+        .map_err(|error| format!("the system's credential store isn't available: {error}"))
+}
+
+/// Accepts `192.168.1.20:4580` as well as `http://192.168.1.20:4580/`.
+fn normalized(address: &str) -> Result<String, String> {
+    let address = address.trim();
+    let address = if address.contains("://") {
+        address.to_owned()
+    } else {
+        format!("http://{address}")
+    };
+    let url = reqwest::Url::parse(&address).map_err(|_| "that address isn't valid".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("the address must start with http:// or https://".into());
+    }
+    Ok(address.trim_end_matches('/').to_owned())
+}
+
+/// Turns a response into its JSON, or into an error message a person can act on.
+fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
+    if (200..300).contains(&status) {
+        if bytes.is_empty() {
+            return Ok(Value::Null);
+        }
+        return serde_json::from_slice(bytes)
+            .map_err(|_| "the server sent something that isn't LearnShell data".into());
+    }
+    if status == 401 {
+        return Err("the server doesn't accept this access key".into());
+    }
+    let message = serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .and_then(|json| json["error"].as_str().map(str::to_owned));
+    Err(message.unwrap_or_else(|| format!("the server answered with status {status}")))
+}
+
+fn unreachable(error: &reqwest::Error) -> String {
+    if error.is_timeout() || error.is_connect() {
+        "can't reach the server".into()
+    } else {
+        error.to_string()
+    }
+}
+
+fn id(item: &Value) -> Result<&str, String> {
+    item["id"]
+        .as_str()
+        .ok_or_else(|| "the local data is damaged".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use super::{Library, answer, normalized};
+
+    const KEY: &str = "test-key-that-is-long-enough-1234";
+
+    /// A LearnShell server on a free port of this computer, for as long as the test runs.
+    async fn home_server() -> (String, TempDir) {
+        let dir = TempDir::new().unwrap();
+        let db = learnshell_server::db::open(dir.path()).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, learnshell_server::app(db, Some(KEY))).into_future());
+        (address, dir)
+    }
+
+    fn library_data() -> Value {
+        json!({
+            "categories": [{ "id": "c1", "name": "University" }],
+            "projects": [{
+                "id": "ml", "categoryId": "c1", "name": "ML Engineering", "icon": "brain",
+                "color": "#60a5fa", "goal": "Pass the exam", "exam": null
+            }]
+        })
+    }
+
+    #[tokio::test]
+    async fn local_data_moves_to_the_server_in_one_step() {
+        let (address, _server_dir) = home_server().await;
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        assert!(library.seed_local(&library_data()).await.unwrap());
+        assert!(
+            !library.seed_local(&library_data()).await.unwrap(),
+            "seeds only once"
+        );
+
+        assert_eq!(
+            library
+                .checked(&address, "wrong-key-that-is-long-enough-123")
+                .await
+                .err()
+                .unwrap(),
+            "the server doesn't accept this access key"
+        );
+        let server = library.checked(&address, KEY).await.unwrap();
+        // Set directly, because `connect` would save the key in this computer's credential store.
+        *library.server.write().unwrap() = Some(server);
+
+        assert_eq!(library.status().await.unwrap().local_projects, 1);
+        assert_eq!(library.move_to_server().await.unwrap(), 1);
+        assert_eq!(library.status().await.unwrap().local_projects, 0);
+        let projects = library.request("GET", "/projects", None).await.unwrap();
+        assert_eq!(projects[0]["id"], "ml");
+        assert_eq!(projects[0]["name"], "ML Engineering");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_address_says_what_is_wrong() {
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        // Port 9 (discard) has nothing listening, so the connection is refused.
+        assert_eq!(
+            library.checked("127.0.0.1:9", KEY).await.err().unwrap(),
+            "can't reach the server"
+        );
+    }
+
+    #[test]
+    fn addresses_get_a_scheme_and_lose_the_trailing_slash() {
+        assert_eq!(
+            normalized(" 192.168.1.20:4580/ ").unwrap(),
+            "http://192.168.1.20:4580"
+        );
+        assert_eq!(
+            normalized("https://learn.example.com").unwrap(),
+            "https://learn.example.com"
+        );
+        assert!(normalized("ftp://example.com").is_err());
+        assert!(normalized("http://").is_err());
+    }
+
+    #[test]
+    fn answers_become_json_or_a_readable_error() {
+        assert_eq!(answer(204, b"").unwrap(), serde_json::Value::Null);
+        assert_eq!(answer(200, b"[1]").unwrap(), serde_json::json!([1]));
+        assert_eq!(
+            answer(409, br#"{"error":"the category still has projects"}"#).unwrap_err(),
+            "the category still has projects"
+        );
+        assert_eq!(
+            answer(401, b"").unwrap_err(),
+            "the server doesn't accept this access key"
+        );
+        assert_eq!(
+            answer(502, b"Bad Gateway").unwrap_err(),
+            "the server answered with status 502"
+        );
+    }
+}

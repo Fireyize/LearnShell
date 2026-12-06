@@ -21,3 +21,39 @@ export function appVersion(): Promise<string> {
 export function detectAgents(): Promise<AgentStatus[]> {
   return invoke("detect_agents");
 }
+
+/** Sends a request to the LearnShell API, wherever the data lives. `path` is below `/api`, like `/projects`. */
+export function api<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  return invoke("api", { method, path, body: body ?? null });
+}
+
+/** Fills the data on this computer with `data` if it was created on this start. */
+export function seedLocal(data: unknown): Promise<boolean> {
+  return invoke("seed_local", { data });
+}
+
+export interface ServerStatus {
+  /** The connected server, or null while the data stays on this computer. */
+  address: string | null;
+  /** Why the connected server can't be used right now. */
+  problem: string | null;
+  /** Projects still on this computer, ready to move to the server. */
+  localProjects: number;
+}
+
+export function serverStatus(): Promise<ServerStatus> {
+  return invoke("server_status");
+}
+
+export function connectServer(address: string, key: string): Promise<void> {
+  return invoke("connect_server", { address, key });
+}
+
+export function disconnectServer(): Promise<void> {
+  return invoke("disconnect_server");
+}
+
+/** Moves the data on this computer to the connected server. Resolves to how many projects moved. */
+export function moveToServer(): Promise<number> {
+  return invoke("move_to_server");
+}

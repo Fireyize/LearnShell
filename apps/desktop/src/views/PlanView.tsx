@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ExamFacts } from "../components/ExamFacts";
 import { Icon } from "../icons/Icon";
 import { tint } from "../lib/color";
-import { PROJECTS, SESSIONS, projectById, type Project, type Session } from "../data/sample";
+import { useLibrary } from "../data/library";
+import { SESSIONS, type Project, type Session } from "../data/sample";
 import { addDays, mondayOf, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import type { OpenLesson } from "../view";
 
@@ -55,8 +56,15 @@ export function PlanView({ onOpenLesson }: PlanViewProps) {
   );
 }
 
-const examsOn = (offset: number): Project[] => PROJECTS.filter((project) => project.exam?.inDays === offset);
-const sessionsOn = (offset: number): Session[] => SESSIONS.filter((session) => session.day === offset);
+const examsOn = (projects: Project[], offset: number): Project[] =>
+  projects.filter((project) => project.exam?.inDays === offset);
+
+/** The day's sessions with their projects; sessions of a project that isn't stored are left out. */
+const sessionsOn = (projects: Project[], offset: number): { session: Session; project: Project }[] =>
+  SESSIONS.filter((session) => session.day === offset).flatMap((session) => {
+    const project = projects.find((candidate) => candidate.id === session.project);
+    return project ? [{ session, project }] : [];
+  });
 interface DayCellProps {
   offset: number;
   date: Date;
@@ -65,8 +73,9 @@ interface DayCellProps {
 }
 
 function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
-  const exams = examsOn(offset);
-  const sessions = sessionsOn(offset);
+  const { projects } = useLibrary();
+  const exams = examsOn(projects, offset);
+  const sessions = sessionsOn(projects, offset);
   const hidden = Math.max(0, exams.length + sessions.length - MAX_IN_CELL);
 
   return (
@@ -94,11 +103,11 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
           <span className="truncate">{project.name} exam</span>
         </span>
       ))}
-      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map((session) => (
+      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map(({ session, project }) => (
         <span
           key={`${session.project}-${session.title}`}
           className="truncate rounded-md px-2 py-1.5 text-xs font-medium"
-          style={{ background: tint(projectById(session.project).color, 30) }}
+          style={{ background: tint(project.color, 30) }}
         >
           {session.title}
         </span>
@@ -115,9 +124,10 @@ interface DayAgendaProps {
 }
 
 function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
-  const exams = examsOn(offset);
-  const sessions = sessionsOn(offset);
-  const minutes = sessions.reduce((total, session) => total + session.minutes, 0);
+  const { projects } = useLibrary();
+  const exams = examsOn(projects, offset);
+  const sessions = sessionsOn(projects, offset);
+  const minutes = sessions.reduce((total, { session }) => total + session.minutes, 0);
   const relative = relativeDays(offset);
 
   return (
@@ -134,26 +144,23 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
         <ExamCard key={project.id} project={project} />
       ))}
 
-      {sessions.map((session) => {
-        const project = projectById(session.project);
-        return (
-          <button
-            type="button"
-            key={`${session.project}-${session.title}`}
-            onClick={() => onOpenLesson({ project: session.project, title: session.title })}
-            className="flex items-start gap-2.5 rounded-lg p-3 text-left transition hover:brightness-125"
-            style={{ background: tint(project.color, 26) }}
-          >
-            <span className="flex-1">
-              {session.title}
-              <span className="block text-xs text-muted">
-                {project.name} · {session.kind}
-              </span>
+      {sessions.map(({ session, project }) => (
+        <button
+          type="button"
+          key={`${session.project}-${session.title}`}
+          onClick={() => onOpenLesson({ project: session.project, title: session.title })}
+          className="flex items-start gap-2.5 rounded-lg p-3 text-left transition hover:brightness-125"
+          style={{ background: tint(project.color, 26) }}
+        >
+          <span className="flex-1">
+            {session.title}
+            <span className="block text-xs text-muted">
+              {project.name} · {session.kind}
             </span>
-            <span className="font-mono text-xs text-muted">{session.minutes}m</span>
-          </button>
-        );
-      })}
+          </span>
+          <span className="font-mono text-xs text-muted">{session.minutes}m</span>
+        </button>
+      ))}
 
       {exams.length === 0 && sessions.length === 0 && <p className="text-faint">Nothing planned.</p>}
     </aside>

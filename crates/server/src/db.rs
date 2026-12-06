@@ -7,7 +7,8 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
 };
 
-const FILE_NAME: &str = "learnshell.db";
+/// The database file inside the data folder.
+pub const FILE_NAME: &str = "learnshell.db";
 
 /// Opens the database in `data_dir`, creating the folder and file on first start.
 ///

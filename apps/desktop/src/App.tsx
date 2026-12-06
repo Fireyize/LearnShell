@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
-import { PROJECTS, projectById, type Source } from "./data/sample";
+import { useLibrary } from "./data/library";
+import type { Source } from "./data/sample";
 import { stepBack, stepForward, visit, type History, type OpenLesson, type View } from "./view";
 import { ChatView } from "./views/ChatView";
 import { LessonView } from "./views/LessonView";
@@ -21,9 +22,10 @@ export function App() {
     [],
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sources, setSources] = useState<Record<string, Source[]>>(() =>
-    Object.fromEntries(PROJECTS.map((project) => [project.id, project.sources])),
-  );
+  const { projectById } = useLibrary();
+  const project = view.kind === "project" ? projectById(view.id) : undefined;
+  // Sources added by dropping files, on top of each project's own. Not stored yet.
+  const [addedSources, setAddedSources] = useState<Record<string, Source[]>>({});
 
   // Back closes the palette first; otherwise back and forward step through history, like a browser.
   const back = useCallback(() => {
@@ -76,13 +78,13 @@ export function App() {
         {view.kind === "plan" && <PlanView onOpenLesson={openLesson} />}
         {view.kind === "chat" && <ChatView />}
         {view.kind === "settings" && <SettingsView />}
-        {view.kind === "project" && (
+        {project && (
           <ProjectView
-            key={view.id}
-            project={projectById(view.id)}
-            sources={sources[view.id] ?? []}
+            key={project.id}
+            project={project}
+            sources={[...project.sources, ...(addedSources[project.id] ?? [])]}
             onAddSources={(added) =>
-              setSources((all) => ({ ...all, [view.id]: [...(all[view.id] ?? []), ...added] }))
+              setAddedSources((all) => ({ ...all, [project.id]: [...(all[project.id] ?? []), ...added] }))
             }
             onOpenLesson={openLesson}
           />

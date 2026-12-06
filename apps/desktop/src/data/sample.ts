@@ -318,9 +318,3 @@ export const LESSON_TEXT: Record<string, { paragraphs: string[]; question: strin
     question: "Why do we subtract the gradient instead of adding it? Explain it in your own words.",
   },
 };
-
-export function projectById(id: string): Project {
-  const project = PROJECTS.find((candidate) => candidate.id === id);
-  if (!project) throw new Error(`Unknown project: ${id}`);
-  return project;
-}

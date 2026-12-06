@@ -59,6 +59,11 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
+/** True when `name` is an icon the app can draw, for names that come from stored data. */
+export function isIconName(name: string): name is IconName {
+  return Object.hasOwn(ICONS, name);
+}
+
 interface IconProps {
   name: IconName;
   className?: string;

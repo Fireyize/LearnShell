@@ -1,6 +1,7 @@
 //! The JSON API under `/api`. Every route here needs the access key.
 
 mod categories;
+mod import;
 mod projects;
 
 use axum::Router;
@@ -13,6 +14,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new()
         .merge(categories::router())
         .merge(projects::router())
+        .merge(import::router())
 }
 
 /// A new id. Version 7 ids sort by creation time.

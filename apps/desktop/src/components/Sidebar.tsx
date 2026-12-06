@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { CATEGORIES, PROJECTS } from "../data/sample";
+import { useLibrary } from "../data/library";
 import { Icon, type IconName } from "../icons/Icon";
 import { tint } from "../lib/color";
 import { usePanelWidth } from "../lib/usePanelWidth";
@@ -13,6 +13,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ view, onNavigate }: SidebarProps) {
+  const { categories, projects } = useLibrary();
   const { width, startDrag } = usePanelWidth("sidebar", 270, 200, 420, "right");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const toggle = (category: string) =>
@@ -35,7 +36,7 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
           Settings
         </NavItem>
 
-        {CATEGORIES.map((category) => (
+        {categories.map((category) => (
           <div key={category} className="flex flex-col gap-0.5">
             <button
               type="button"
@@ -55,7 +56,7 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
               inert={collapsed.has(category)}
             >
               <div className="flex min-h-0 flex-col gap-1 overflow-hidden">
-                {PROJECTS.filter((project) => project.category === category).map((project) => (
+                {projects.filter((project) => project.category === category).map((project) => (
                   <NavItem
                     key={project.id}
                     icon={project.icon}
