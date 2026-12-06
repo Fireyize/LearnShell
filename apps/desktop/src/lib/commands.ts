@@ -70,16 +70,22 @@ export function lessonMessages(project: string, lesson: string): Promise<ChatMes
   return invoke("lesson_messages", { project, lesson });
 }
 
+/** An idea a lesson's idea builds on, with how well the learner holds it. */
+export interface Prerequisite {
+  title: string;
+  state: "new" | "fading" | "solid";
+}
+
 /**
  * Saves the learner's answer and lets the agent teach on. Without `text`, the agent starts the
- * lesson, or answers the learner's last message again if it got no answer. `buildsOn` describes
- * the ideas this one builds on. `onText` gets each piece of the answer as it arrives; resolves to
+ * lesson, or answers the learner's last message again if it got no answer. `buildsOn` are the
+ * ideas this one builds on; the agent also gets the learner's answers in their lessons. `onText` gets each piece of the answer as it arrives; resolves to
  * the saved answer.
  */
 export function sendLesson(
   project: string,
   lesson: string,
-  buildsOn: string[],
+  buildsOn: Prerequisite[],
   text: string | null,
   agent: AgentId,
   model: string,

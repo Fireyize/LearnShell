@@ -98,7 +98,7 @@ async fn lesson_send(
     folders: State<'_, Folders>,
     project: String,
     lesson: String,
-    builds_on: Vec<String>,
+    builds_on: Vec<lesson::Prerequisite>,
     text: Option<String>,
     agent: Agent,
     model: String,

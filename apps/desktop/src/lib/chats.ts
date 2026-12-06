@@ -9,6 +9,7 @@ import {
   type AgentId,
   type Attachment,
   type ChatMessage,
+  type Prerequisite,
 } from "./commands";
 
 export interface ChatState {
@@ -128,7 +129,7 @@ export function useChat(project: string | null) {
  * One lesson in a project, named by its idea. `send` without text starts the lesson, or answers
  * the learner's last message again after a failed answer.
  */
-export function useLesson(project: string, lesson: string, buildsOn: string[]) {
+export function useLesson(project: string, lesson: string, buildsOn: Prerequisite[]) {
   const key = `lesson:${project}\n${lesson}`;
   const read = useCallback(() => lessonMessages(project, lesson), [project, lesson]);
   const state = useTalk(key, read);

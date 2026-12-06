@@ -8,6 +8,7 @@ import { useLibrary } from "../data/library";
 import type { Project } from "../data/sample";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useLesson } from "../lib/chats";
+import type { Prerequisite } from "../lib/commands";
 import { answerText, DONT_KNOW, splitLesson, type Question } from "../lib/question";
 import type { OpenLesson } from "../view";
 
@@ -265,12 +266,12 @@ function displayMathOnOwnLines(text: string): string {
 }
 
 /** The ideas `title` builds on, with how well each is held, for the teacher. */
-function prerequisites(project: Project | undefined, title: string): string[] {
+function prerequisites(project: Project | undefined, title: string): Prerequisite[] {
   const idea = project?.ideas.find((candidate) => candidate.label === title);
   if (!project || !idea) return [];
   return project.edges.flatMap(([before, after]) => {
     const prerequisite = after === idea.id ? project.ideas.find((candidate) => candidate.id === before) : undefined;
-    return prerequisite ? [`${prerequisite.label} (${prerequisite.state})`] : [];
+    return prerequisite ? [{ title: prerequisite.label, state: prerequisite.state }] : [];
   });
 }
 

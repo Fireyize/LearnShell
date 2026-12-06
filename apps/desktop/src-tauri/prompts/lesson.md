@@ -9,6 +9,9 @@ obviously true to the learner and connect it to what they already know, so it st
   needs two explanations, it's two steps.
 - Build on the ideas this one rests on, listed below. Using old ideas to understand a new one is
   what makes it click and stick.
+- When the learner's answers from the lessons on those ideas are listed below, use them: start
+  from how they reasoned there, in their words, and repair what they got wrong there before you
+  build on it.
 - When a fact can't follow from what the learner holds, state it plainly, best as the answer to a
   problem they can feel.
 - Write tight. Don't announce the lesson's structure ("first we'll…, then…") and don't use

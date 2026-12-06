@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 
 use chrono::Local;
 use learnshell_agents::{Agent, Turn};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -21,18 +22,29 @@ const LESSON: &str = include_str!("../prompts/lesson.md");
 /// What the agent gets when a lesson has no messages yet.
 const START: &str = "Start the lesson.";
 
+/// How much of the learner's earlier answers on one idea the agent gets, newest first.
+const SHOWN_MAX: usize = 4_000;
+
 /// What the screens send to go on with a lesson.
 pub struct Request {
     pub project: String,
     /// The idea the lesson teaches.
     pub lesson: String,
-    /// The ideas this one builds on, as the screens describe them.
-    pub builds_on: Vec<String>,
+    /// The ideas this one builds on.
+    pub builds_on: Vec<Prerequisite>,
     /// The learner's answer or message. `None` starts the lesson, or answers the learner's last
     /// message again if it got no answer.
     pub text: Option<String>,
     pub agent: Agent,
     pub model: String,
+}
+
+/// An idea the lesson's idea builds on.
+#[derive(Debug, Deserialize)]
+pub struct Prerequisite {
+    pub title: String,
+    /// How well the learner holds it: `new`, `fading` or `solid`.
+    pub state: String,
 }
 
 /// Saves the learner's message, lets the agent answer it, calls `on_text` with each piece of the
@@ -114,7 +126,8 @@ pub fn all_messages_path(project: &str) -> String {
     format!("/lessons/messages?project={}", chat::encoded(project))
 }
 
-/// How to teach, how LearnShell works, today's date, the project and the idea.
+/// How to teach, how LearnShell works, today's date, the project, the idea, and what the learner
+/// showed in the lessons on the ideas it builds on.
 async fn instructions(library: &Library, request: &Request) -> Result<String, String> {
     let projects = library.request("GET", "/projects", None).await?;
     let project = projects
@@ -132,10 +145,65 @@ async fn instructions(library: &Library, request: &Request) -> Result<String, St
         chat::describe(project, today)
     );
     let _ = write!(text, "\n# This lesson\n\nThe idea: {}\n", request.lesson);
-    if !request.builds_on.is_empty() {
-        let _ = write!(text, "\nIt builds on: {}\n", request.builds_on.join("; "));
+    if request.builds_on.is_empty() {
+        return Ok(text);
+    }
+    let described: Vec<String> = request
+        .builds_on
+        .iter()
+        .map(|idea| format!("{} ({})", idea.title, idea.state))
+        .collect();
+    let _ = write!(text, "\nIt builds on: {}\n", described.join("; "));
+
+    let lessons = library
+        .request("GET", &all_messages_path(&request.project), None)
+        .await?;
+    let lessons = lessons.as_array().map_or(&[][..], Vec::as_slice);
+    let mut shown = String::new();
+    for idea in &request.builds_on {
+        let answers = answers_on(lessons, &idea.title, SHOWN_MAX);
+        if !answers.is_empty() {
+            let _ = write!(shown, "\n## {}\n\n{}\n", idea.title, answers.join("\n\n"));
+        }
+    }
+    if !shown.is_empty() {
+        let _ = write!(
+            text,
+            "\n# What the learner showed on the ideas it builds on\n\n\
+             Their answers in earlier lessons, each after the question it answered, oldest first.\n{shown}"
+        );
     }
     Ok(text)
+}
+
+/// The learner's answers in the lesson on `idea`, each after the question it answered, oldest
+/// first. The newest ones are kept, up to about `max` characters.
+fn answers_on(messages: &[Value], idea: &str, max: usize) -> Vec<String> {
+    let mut answers = Vec::new();
+    let mut question = "";
+    for message in messages.iter().filter(|message| message["lesson"] == idea) {
+        let text = message["text"].as_str().unwrap_or_default().trim();
+        if message["author"] == "agent" {
+            question = text.rfind("<question").map_or("", |start| &text[start..]);
+        } else if !text.is_empty() {
+            answers.push(if question.is_empty() {
+                format!("Their message: {text}")
+            } else {
+                format!("{question}\nTheir answer: {text}")
+            });
+            question = "";
+        }
+    }
+    let mut kept = 0;
+    let mut length = 0;
+    for answer in answers.iter().rev() {
+        length += answer.len();
+        if kept > 0 && length > max {
+            break;
+        }
+        kept += 1;
+    }
+    answers.split_off(answers.len() - kept)
 }
 
 #[cfg(test)]
@@ -144,7 +212,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{Request, messages_path, send};
+    use super::{Prerequisite, Request, answers_on, messages_path, send};
     use crate::{chat::Folders, library::Library};
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
@@ -174,7 +242,10 @@ mod tests {
             let request = |text: Option<&str>| Request {
                 project: "ml".into(),
                 lesson: lesson.into(),
-                builds_on: vec!["Gradient (solid)".into()],
+                builds_on: vec![Prerequisite {
+                    title: "Gradient".into(),
+                    state: "solid".into(),
+                }],
                 text: text.map(Into::into),
                 agent,
                 model: model.into(),
@@ -208,6 +279,38 @@ mod tests {
                 .unwrap();
             assert_eq!(saved.as_array().unwrap().len(), 3, "{agent:?}");
         }
+    }
+
+    #[test]
+    fn the_learners_answers_come_with_their_questions_newest_kept() {
+        let message = |lesson: &str, author: &str, text: &str| json!({ "lesson": lesson, "author": author, "text": text });
+        let messages = [
+            message(
+                "Gradient",
+                "agent",
+                "Teaching.\n\n<question kind=\"open\">\nWhy?\n</question>",
+            ),
+            message("Gradient", "you", "Because it points uphill."),
+            message("Chain rule", "you", "Not this lesson."),
+            message("Gradient", "agent", "Right. Done, no more questions."),
+            message("Gradient", "you", "What about saddles?"),
+        ];
+        assert_eq!(
+            answers_on(&messages, "Gradient", 1_000),
+            [
+                "<question kind=\"open\">\nWhy?\n</question>\nTheir answer: Because it points uphill.",
+                "Their message: What about saddles?",
+            ]
+        );
+        assert_eq!(
+            answers_on(&messages, "Gradient", 10),
+            ["Their message: What about saddles?"],
+            "the newest answer stays even when it's long"
+        );
+        assert_eq!(
+            answers_on(&messages, "Learning rate", 1_000),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

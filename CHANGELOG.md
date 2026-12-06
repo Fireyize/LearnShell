@@ -9,6 +9,7 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - Drop files on a chat, or paste a screenshot with Ctrl+V, and the agent reads them: images, PDFs, Word and PowerPoint files, and text or code. The files stay on this computer; the chat keeps their names.
 - Lessons are real: an agent teaches the idea one small step at a time, with formulas, and ends each step with a question it picks itself, multiple choice or open. Pick an answer with the number keys and say why; the agent reads your reasoning and builds on it. Every lesson is saved with its idea, so you can leave and pick it up later. The server needs this version for it.
 - Each project's idea graph is stored for real: its ideas, which idea builds on which, and how well each is held. It moves along with "Move to server". The sample projects keep their sample graph as a start. The server needs this version for it; an older one keeps showing the sample graph.
+- A lesson's teacher knows how you answered and reasoned in the lessons on the ideas it builds on, and starts from there.
 
 ## [0.1.0] - 2026-12-06
 
