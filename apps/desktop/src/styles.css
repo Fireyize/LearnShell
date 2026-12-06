@@ -29,6 +29,27 @@
   --color-faint: var(--faint);
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --animate-rise: rise 180ms ease-out both;
+  --animate-fade: fade 150ms ease-out both;
+  --animate-pop: pop 140ms ease-out both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
 }
 
 /* Bigger than the browser default: the owner found 16px too zoomed out. */
@@ -38,6 +59,15 @@ html {
 
 body {
   @apply bg-bg font-sans text-sm text-text antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }
 
 kbd {

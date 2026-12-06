@@ -27,7 +27,7 @@ export function LessonView({ lesson }: LessonViewProps) {
   };
 
   return (
-    <section className="fixed inset-0 z-10 flex flex-col bg-bg">
+    <section className="fixed inset-0 z-10 flex animate-fade flex-col bg-bg">
       <div className="flex justify-between px-5 py-3.5 text-xs text-faint">
         <span>
           {projectById(lesson.project).name} · {lesson.title}

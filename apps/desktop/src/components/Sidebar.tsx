@@ -42,19 +42,28 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
               className={`size-3.5 transition-transform ${collapsed.has(category) ? "" : "rotate-90"}`}
             />
           </button>
-          {!collapsed.has(category) &&
-            PROJECTS.filter((project) => project.category === category).map((project) => (
-            <NavItem
-              key={project.id}
-              icon={project.icon}
-              iconColor={project.color}
-              active={view.kind === "project" && view.id === project.id}
-              onClick={() => onNavigate({ kind: "project", id: project.id })}
-              trailing={project.examInDays !== null ? `${project.examInDays}d` : null}
-            >
-              {project.name}
-            </NavItem>
-            ))}
+          {/* Animating grid rows from 0fr to 1fr slides the list open at its natural height. */}
+          <div
+            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+              collapsed.has(category) ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
+            }`}
+            inert={collapsed.has(category)}
+          >
+            <div className="flex min-h-0 flex-col gap-0.5 overflow-hidden">
+              {PROJECTS.filter((project) => project.category === category).map((project) => (
+                <NavItem
+                  key={project.id}
+                  icon={project.icon}
+                  iconColor={project.color}
+                  active={view.kind === "project" && view.id === project.id}
+                  onClick={() => onNavigate({ kind: "project", id: project.id })}
+                  trailing={project.exam ? `${project.exam.inDays}d` : null}
+                >
+                  {project.name}
+                </NavItem>
+              ))}
+            </div>
+          </div>
         </div>
       ))}
     </nav>

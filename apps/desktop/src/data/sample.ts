@@ -53,6 +53,16 @@ export interface Source {
   name: string;
 }
 
+/** What the learner needs to know about an exam; the format decides how to prepare. */
+export interface Exam {
+  /** Days from today. */
+  inDays: number;
+  professor: string;
+  place: string;
+  format: string;
+  allowed: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -60,8 +70,7 @@ export interface Project {
   icon: LucideIcon;
   /** Marks the project in the calendar. */
   color: string;
-  /** Days from today until the exam, or null for projects without one. */
-  examInDays: number | null;
+  exam: Exam | null;
   goal: string;
   ideas: Idea[];
   /** [prerequisite, idea that builds on it] */
@@ -96,7 +105,7 @@ export const PROJECTS: Project[] = [
     category: "University",
     icon: Brain,
     color: "#60a5fa",
-    examInDays: 8,
+    exam: { inDays: 8, professor: "Prof. Keller", place: "Hall A", format: "Written, 90 min, open questions", allowed: "One handwritten A4 sheet" },
     goal: "Pass the exam",
     current: "gd",
     ideas: [
@@ -139,7 +148,7 @@ export const PROJECTS: Project[] = [
     category: "University",
     icon: Sigma,
     color: "#a78bfa",
-    examInDays: 10,
+    exam: { inDays: 10, professor: "Dr. Novak", place: "Room 2.104", format: "Written, 120 min, calculations and proofs", allowed: "Nothing" },
     goal: "Pass the exam",
     current: "det",
     ideas: [
@@ -163,7 +172,7 @@ export const PROJECTS: Project[] = [
     category: "University",
     icon: ChartColumn,
     color: "#f472b6",
-    examInDays: 12,
+    exam: { inDays: 12, professor: "Prof. Lindqvist", place: "Hall C", format: "Multiple choice, 60 min", allowed: "Calculator" },
     goal: "Pass the exam",
     current: "pvalues",
     ideas: [
@@ -185,7 +194,7 @@ export const PROJECTS: Project[] = [
     category: "University",
     icon: Database,
     color: "#22d3ee",
-    examInDays: 16,
+    exam: { inDays: 16, professor: "Dr. Brandt", place: "Online", format: "Written, 90 min, SQL and design tasks", allowed: "Open book" },
     goal: "Pass the exam",
     current: null,
     ideas: [
@@ -207,7 +216,7 @@ export const PROJECTS: Project[] = [
     category: "University",
     icon: Cpu,
     color: "#fb7185",
-    examInDays: 22,
+    exam: { inDays: 22, professor: "Prof. Osei", place: "Room 1.012", format: "Oral, 20 min", allowed: "Nothing" },
     goal: "Pass the exam",
     current: null,
     ideas: [
@@ -228,7 +237,7 @@ export const PROJECTS: Project[] = [
     category: "Programming",
     icon: Code,
     color: "#94a3b8",
-    examInDays: null,
+    exam: null,
     goal: "Build the LearnShell server",
     current: "borrowing",
     ideas: [
@@ -322,6 +331,17 @@ export const CHAT: ChatMessage[] = [
     text: "Got it. ML Engineering stays first every day until Mon 14 Dec. Databases starts with short reviews and takes over after your Statistics exam.",
   },
 ];
+
+/** Each project's own chat, for changing its tree, sources and practice material. */
+export const PROJECT_CHAT: Record<string, ChatMessage[]> = {
+  ml: [
+    { from: "you", text: "Chain rule keeps slipping. Does it have enough practice material?" },
+    {
+      from: "agent",
+      text: "Only two problems so far. I found six more in Lecture 07 and added them to Chain rule, so your next review has fresh ones.",
+    },
+  ],
+};
 
 /** Lesson openings written out for the prototype; other ideas get a placeholder. */
 export const LESSON_TEXT: Record<string, { paragraphs: string[]; question: string }> = {

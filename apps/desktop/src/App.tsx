@@ -35,7 +35,7 @@ export function App() {
   return (
     <div className="flex h-screen">
       <Sidebar view={view} onNavigate={setView} />
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main key={view.kind === "project" ? view.id : view.kind} className="min-w-0 flex-1 animate-fade overflow-y-auto">
         {view.kind === "plan" && <PlanView onOpenLesson={setLesson} />}
         {view.kind === "chat" && <ChatView />}
         {view.kind === "settings" && <SettingsView />}

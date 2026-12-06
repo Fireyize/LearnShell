@@ -36,9 +36,9 @@ export function CommandPalette({ onNavigate, onOpenLesson, onClose }: CommandPal
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex justify-center bg-black/70 pt-24" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-20 flex animate-fade justify-center bg-black/70 pt-24" onMouseDown={onClose}>
       <div
-        className="h-fit w-[28rem] rounded-xl border border-line-strong bg-raised p-2"
+        className="h-fit w-[28rem] animate-pop rounded-xl border border-line-strong bg-raised p-2"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <input

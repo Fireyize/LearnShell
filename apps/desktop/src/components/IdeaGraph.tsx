@@ -43,6 +43,7 @@ export function IdeaGraph({ project, onOpenIdea }: IdeaGraphProps) {
         nodeTypes={NODE_TYPES}
         fitView
         fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+        nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable={false}
         proOptions={{ hideAttribution: true }}
