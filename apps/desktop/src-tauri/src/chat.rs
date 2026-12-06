@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::library::Library;
 
 /// What the agents are told, in files the owner can edit. The app text comes after the chat's role.
-const APP: &str = include_str!("../prompts/app.md");
+pub(crate) const APP: &str = include_str!("../prompts/app.md");
 const GENERAL: &str = include_str!("../prompts/general.md");
 const PROJECT: &str = include_str!("../prompts/project.md");
 
@@ -118,7 +118,7 @@ pub async fn send(
 }
 
 /// One chat's own folder. It's made when the chat gets its first message.
-fn chat_folder(chats: &Path, project: Option<&str>) -> PathBuf {
+pub(crate) fn chat_folder(chats: &Path, project: Option<&str>) -> PathBuf {
     chats.join(match project {
         Some(id) => format!("project-{}", encoded(id)),
         None => "general".into(),
@@ -222,7 +222,7 @@ fn free_name(folder: &Path, name: &str) -> String {
 }
 
 /// Tells the agent which files the chat has, and which came with the new message.
-fn files_note(folder: &Path, new: &[&str]) -> Option<String> {
+pub(crate) fn files_note(folder: &Path, new: &[&str]) -> Option<String> {
     let mut names: Vec<String> = fs::read_dir(folder.join("files"))
         .ok()?
         .flatten()
@@ -298,7 +298,7 @@ async fn instructions(library: &Library, project: Option<&str>) -> Result<String
 }
 
 /// One line about a project: its name, goal and exam.
-fn describe(project: &Value, today: NaiveDate) -> String {
+pub(crate) fn describe(project: &Value, today: NaiveDate) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("").trim().to_owned();
     let mut line = text(&project["name"]);
     let goal = text(&project["goal"]);
@@ -334,7 +334,7 @@ fn describe(project: &Value, today: NaiveDate) -> String {
 }
 
 /// The earlier conversation, as much as fits, the chat's files, then the new message.
-fn prompt(earlier: &[Value], text: &str, files: Option<&str>) -> String {
+pub(crate) fn prompt(earlier: &[Value], text: &str, files: Option<&str>) -> String {
     let mut kept = Vec::new();
     let mut size = 0;
     for message in earlier.iter().rev() {
@@ -384,7 +384,7 @@ fn prompt(earlier: &[Value], text: &str, files: Option<&str>) -> String {
 }
 
 /// Makes a project id safe to put in a query string.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     text.bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {

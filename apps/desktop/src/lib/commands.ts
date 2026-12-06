@@ -46,6 +46,8 @@ export interface ChatMessage {
   id: string;
   /** `null` in the general chat. */
   projectId: string | null;
+  /** The idea a lesson's message belongs to; `null` in a chat. */
+  lesson?: string | null;
   author: "you" | "agent";
   text: string;
   /** Which agent and model wrote an agent's message. */
@@ -61,6 +63,31 @@ export async function chatMessages(project: string | null): Promise<ChatMessage[
   const messages = await invoke<ChatMessage[]>("chat_messages", { project });
   // A server from before files were stored leaves them out.
   return messages.map((message) => ({ ...message, files: message.files ?? [] }));
+}
+
+/** One lesson's messages, oldest first. */
+export function lessonMessages(project: string, lesson: string): Promise<ChatMessage[]> {
+  return invoke("lesson_messages", { project, lesson });
+}
+
+/**
+ * Saves the learner's answer and lets the agent teach on. Without `text`, the agent starts the
+ * lesson, or answers the learner's last message again if it got no answer. `buildsOn` describes
+ * the ideas this one builds on. `onText` gets each piece of the answer as it arrives; resolves to
+ * the saved answer.
+ */
+export function sendLesson(
+  project: string,
+  lesson: string,
+  buildsOn: string[],
+  text: string | null,
+  agent: AgentId,
+  model: string,
+  onText: (piece: string) => void,
+): Promise<ChatMessage> {
+  const channel = new Channel<string>();
+  channel.onmessage = onText;
+  return invoke("lesson_send", { project, lesson, buildsOn, text, agent, model, onText: channel });
 }
 
 export interface Attachment {

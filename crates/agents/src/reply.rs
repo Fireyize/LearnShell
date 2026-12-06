@@ -53,6 +53,10 @@ pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Str
     let name = turn.agent.name();
     let program =
         which::which(turn.agent.program()).map_err(|_| format!("{name} isn't installed"))?;
+    // A chat gets its folder with its first file, so it may not have one yet.
+    tokio::fs::create_dir_all(turn.folder)
+        .await
+        .map_err(|error| format!("{name}: couldn't prepare its folder: {error}"))?;
     let mut command = Command::new(program);
     let (prompt, instructions_file) = match turn.agent {
         Agent::ClaudeCode => {

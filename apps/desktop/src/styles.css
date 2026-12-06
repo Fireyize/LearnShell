@@ -133,7 +133,8 @@ kbd {
   blockquote {
     @apply border-l-2 border-line-strong pl-3 text-muted;
   }
-  table {
+  table,
+  .katex-display {
     @apply block overflow-x-auto;
   }
   th,

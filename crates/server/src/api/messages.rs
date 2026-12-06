@@ -1,4 +1,6 @@
-//! Chat messages: the general chat, and each project's own chat.
+//! Chat messages: the general chat, each project's own chat, and the lessons in a project. A
+//! lesson's messages go through `/lessons/messages`, so a server from before lessons answers 404
+//! instead of filing them in the project's chat.
 
 use axum::{
     Json, Router,
@@ -19,6 +21,8 @@ const NAME_MAX: usize = 100;
 /// Enough files for one message, each with a name a file system takes.
 const FILES_MAX: usize = 20;
 const FILE_NAME_MAX: usize = 255;
+/// Long enough for an idea's name.
+const LESSON_MAX: usize = 200;
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,9 @@ pub(super) struct MessageInput {
     /// `None` for the general chat.
     #[serde(default)]
     project_id: Option<String>,
+    /// The lesson in the project this belongs to, named by its idea; `None` for a chat.
+    #[serde(default)]
+    lesson: Option<String>,
     /// `you` or `agent`.
     author: String,
     text: String,
@@ -60,6 +67,13 @@ impl MessageInput {
             .project_id
             .map(|id| required("projectId", &id, ID_MAX))
             .transpose()?;
+        let lesson = self
+            .lesson
+            .map(|lesson| required("lesson", &lesson, LESSON_MAX))
+            .transpose()?;
+        if lesson.is_some() && project_id.is_none() {
+            return Err(ApiError::invalid("a lesson belongs to a project"));
+        }
         if self.files.len() > FILES_MAX {
             return Err(ApiError::invalid(format!(
                 "a message takes at most {FILES_MAX} files"
@@ -84,6 +98,7 @@ impl MessageInput {
         };
         Ok(Self {
             project_id,
+            lesson,
             author: self.author,
             text,
             agent: optional("agent", &self.agent, NAME_MAX)?,
@@ -93,14 +108,30 @@ impl MessageInput {
     }
 }
 
+/// The columns every query returns, as a literal so it can go into each query with `concat!`.
+macro_rules! columns {
+    () => {
+        "id, project_id, lesson, author, text, agent, model, files, created_at"
+    };
+}
+
 #[derive(Debug, Deserialize)]
 struct Chat {
     /// The project whose chat to read; none means the general chat.
     project: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct Lesson {
+    project: String,
+    /// The lesson to read; none means every lesson in the project.
+    lesson: Option<String>,
+}
+
 pub fn router() -> Router<SqlitePool> {
-    Router::new().route("/messages", get(list).post(create).delete(clear))
+    Router::new()
+        .route("/messages", get(list).post(create).delete(clear))
+        .route("/lessons/messages", get(list_lesson).post(create_lesson))
 }
 
 /// One chat's messages, oldest first.
@@ -108,11 +139,30 @@ async fn list(
     State(db): State<SqlitePool>,
     Query(chat): Query<Chat>,
 ) -> Result<Json<Vec<Message>>, ApiError> {
-    let messages = sqlx::query_as(
-        "SELECT id, project_id, author, text, agent, model, files, created_at FROM messages
-         WHERE project_id IS ?1 ORDER BY created_at, id",
-    )
+    let messages = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM messages WHERE project_id IS ?1 AND lesson IS NULL ORDER BY created_at, id"
+    ))
     .bind(chat.project)
+    .fetch_all(&db)
+    .await?;
+    Ok(Json(messages))
+}
+
+/// One lesson's messages, or every lesson's in the project, oldest first.
+async fn list_lesson(
+    State(db): State<SqlitePool>,
+    Query(lesson): Query<Lesson>,
+) -> Result<Json<Vec<Message>>, ApiError> {
+    let messages = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM messages WHERE project_id = ?1 AND lesson IS NOT NULL AND (?2 IS NULL OR lesson = ?2)
+         ORDER BY created_at, id"
+    ))
+    .bind(lesson.project)
+    .bind(lesson.lesson)
     .fetch_all(&db)
     .await?;
     Ok(Json(messages))
@@ -122,16 +172,33 @@ async fn create(
     State(db): State<SqlitePool>,
     Json(input): Json<MessageInput>,
 ) -> Result<(StatusCode, Json<Message>), ApiError> {
+    if input.lesson.is_some() {
+        return Err(ApiError::invalid(
+            "a lesson's messages go to /lessons/messages",
+        ));
+    }
     let message = insert(&db, &new_id(), input.validated()?, None).await?;
     Ok((StatusCode::CREATED, Json(message)))
 }
 
-/// Removes one chat's messages, for example the general chat's once it moved to a server.
+async fn create_lesson(
+    State(db): State<SqlitePool>,
+    Json(input): Json<MessageInput>,
+) -> Result<(StatusCode, Json<Message>), ApiError> {
+    if input.lesson.is_none() {
+        return Err(ApiError::invalid("lesson is required"));
+    }
+    let message = insert(&db, &new_id(), input.validated()?, None).await?;
+    Ok((StatusCode::CREATED, Json(message)))
+}
+
+/// Removes one chat's messages, for example the general chat's once it moved to a server. Its
+/// lessons stay.
 async fn clear(
     State(db): State<SqlitePool>,
     Query(chat): Query<Chat>,
 ) -> Result<StatusCode, ApiError> {
-    sqlx::query("DELETE FROM messages WHERE project_id IS ?1")
+    sqlx::query("DELETE FROM messages WHERE project_id IS ?1 AND lesson IS NULL")
         .bind(chat.project)
         .execute(&db)
         .await?;
@@ -155,13 +222,16 @@ async fn insert<'c>(
     input: MessageInput,
     created_at: Option<String>,
 ) -> Result<Message, ApiError> {
-    sqlx::query_as(
-        "INSERT INTO messages (id, project_id, author, text, agent, model, files, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
-         RETURNING id, project_id, author, text, agent, model, files, created_at",
-    )
+    sqlx::query_as(concat!(
+        "INSERT INTO messages (id, project_id, lesson, author, text, agent, model, files, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                 COALESCE(?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
+         RETURNING ",
+        columns!()
+    ))
     .bind(id)
     .bind(input.project_id)
+    .bind(input.lesson)
     .bind(input.author)
     .bind(input.text)
     .bind(input.agent)

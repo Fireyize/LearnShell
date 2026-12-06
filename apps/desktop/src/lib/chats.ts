@@ -1,7 +1,15 @@
-// The chats' messages and replies in progress, kept outside the screens so a reply keeps arriving
-// while the learner looks at something else.
+// The chats' and lessons' messages and replies in progress, kept outside the screens so a reply
+// keeps arriving while the learner looks at something else.
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { chatMessages, sendChat, type AgentId, type Attachment, type ChatMessage } from "./commands";
+import {
+  chatMessages,
+  lessonMessages,
+  sendChat,
+  sendLesson,
+  type AgentId,
+  type Attachment,
+  type ChatMessage,
+} from "./commands";
 
 export interface ChatState {
   /** `null` until loaded. */
@@ -12,76 +20,130 @@ export interface ChatState {
 }
 
 const EMPTY: ChatState = { messages: null, reply: null, error: null };
-const chats = new Map<string, ChatState>();
+/** Every conversation by its key: a chat's or a lesson's. */
+const talks = new Map<string, ChatState>();
 const listeners = new Set<() => void>();
 
-function keyOf(project: string | null): string {
-  return project ?? "";
-}
-
-function change(project: string | null, next: Partial<ChatState>) {
-  const key = keyOf(project);
-  chats.set(key, { ...(chats.get(key) ?? EMPTY), ...next });
+function change(key: string, next: Partial<ChatState>) {
+  talks.set(key, { ...(talks.get(key) ?? EMPTY), ...next });
   for (const listener of listeners) listener();
 }
 
-async function load(project: string | null) {
+async function load(key: string, read: () => Promise<ChatMessage[]>) {
   try {
-    change(project, { messages: await chatMessages(project) });
+    change(key, { messages: await read() });
   } catch (error) {
-    change(project, {
-      messages: chats.get(keyOf(project))?.messages ?? [],
-      error: `Couldn't load this chat: ${String(error)}`,
-    });
+    change(key, { messages: talks.get(key)?.messages ?? [], error: `Couldn't load this: ${String(error)}` });
   }
 }
 
-/** One chat: the general one without a project, otherwise that project's. */
-export function useChat(project: string | null) {
+/**
+ * Shows the learner's message right away if there is one, lets the agent answer, and keeps its
+ * answer as it arrives. Loads the saved messages again at the end, in case saving one failed.
+ */
+async function talk(
+  key: string,
+  mine: ChatMessage | null,
+  answer: (onText: (piece: string) => void) => Promise<ChatMessage>,
+  read: () => Promise<ChatMessage[]>,
+) {
+  const before = talks.get(key)?.messages ?? [];
+  change(key, { messages: mine ? [...before, mine] : before, reply: "", error: null });
+  try {
+    const saved = await answer((piece) => change(key, { reply: (talks.get(key)?.reply ?? "") + piece }));
+    change(key, { messages: [...(talks.get(key)?.messages ?? []), saved], reply: null });
+  } catch (error) {
+    change(key, { reply: null, error: `Couldn't answer: ${String(error)}` });
+  }
+  await load(key, read);
+}
+
+function pending(project: string | null, text: string, files: string[]): ChatMessage {
+  return {
+    id: `pending-${Date.now()}`,
+    projectId: project,
+    author: "you",
+    text,
+    agent: "",
+    model: "",
+    files,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function useTalk(key: string, read: () => Promise<ChatMessage[]>): ChatState {
   const state = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => chats.get(keyOf(project)) ?? EMPTY,
+    () => talks.get(key) ?? EMPTY,
   );
 
   // Load again on every visit, unless an answer is still coming: the data may have changed
   // elsewhere, for example on another device.
   useEffect(() => {
-    if (chats.get(keyOf(project))?.reply == null) {
-      change(project, { error: null });
-      void load(project);
+    if (talks.get(key)?.reply == null) {
+      change(key, { error: null });
+      void load(key, read);
     }
-  }, [project]);
+  }, [key, read]);
+
+  return state;
+}
+
+/** One chat: the general one without a project, otherwise that project's. */
+export function useChat(project: string | null) {
+  const key = `chat:${project ?? ""}`;
+  const read = useCallback(() => chatMessages(project), [project]);
+  const state = useTalk(key, read);
 
   const send = useCallback(
-    async (text: string, files: Attachment[], agent: AgentId, model: string) => {
-      const mine: ChatMessage = {
-        id: `pending-${Date.now()}`,
-        projectId: project,
-        author: "you",
-        text,
-        agent: "",
-        model: "",
-        files: files.map((file) => file.name),
-        createdAt: new Date().toISOString(),
-      };
-      const before = chats.get(keyOf(project))?.messages ?? [];
-      change(project, { messages: [...before, mine], reply: "", error: null });
-      try {
-        const paths = files.map((file) => file.path);
-        const answer = await sendChat(project, text, paths, agent, model, (piece) =>
-          change(project, { reply: (chats.get(keyOf(project))?.reply ?? "") + piece }),
-        );
-        change(project, { messages: [...(chats.get(keyOf(project))?.messages ?? []), answer], reply: null });
-      } catch (error) {
-        change(project, { reply: null, error: `Couldn't answer: ${String(error)}` });
-      }
-      // The saved messages, in case saving the learner's own one failed.
-      await load(project);
+    (text: string, files: Attachment[], agent: AgentId, model: string) =>
+      talk(
+        key,
+        pending(
+          project,
+          text,
+          files.map((file) => file.name),
+        ),
+        (onText) =>
+          sendChat(
+            project,
+            text,
+            files.map((file) => file.path),
+            agent,
+            model,
+            onText,
+          ),
+        read,
+      ),
+    [key, project, read],
+  );
+
+  return { ...state, send };
+}
+
+/**
+ * One lesson in a project, named by its idea. `send` without text starts the lesson, or answers
+ * the learner's last message again after a failed answer.
+ */
+export function useLesson(project: string, lesson: string, buildsOn: string[]) {
+  const key = `lesson:${project}\n${lesson}`;
+  const read = useCallback(() => lessonMessages(project, lesson), [project, lesson]);
+  const state = useTalk(key, read);
+
+  const send = useCallback(
+    (text: string | null, agent: AgentId, model: string) => {
+      if (talks.get(key)?.reply != null) return;
+      void talk(
+        key,
+        text === null ? null : { ...pending(project, text, []), lesson },
+        (onText) => sendLesson(project, lesson, buildsOn, text, agent, model, onText),
+        read,
+      );
     },
-    [project],
+    [key, project, lesson, buildsOn, read],
   );
 
   return { ...state, send };

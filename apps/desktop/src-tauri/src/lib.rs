@@ -1,6 +1,7 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
 mod chat;
+mod lesson;
 mod library;
 mod update;
 
@@ -71,6 +72,47 @@ async fn chat_send(
         files,
     };
     chat::send(&library, &folders, message, |text| {
+        let _ = on_text.send(text.to_owned());
+    })
+    .await
+}
+
+/// One lesson's messages, oldest first.
+#[tauri::command]
+async fn lesson_messages(
+    library: State<'_, Library>,
+    project: String,
+    lesson: String,
+) -> Result<Value, String> {
+    library
+        .request("GET", &lesson::messages_path(&project, &lesson), None)
+        .await
+}
+
+/// Saves the learner's answer, or starts the lesson without one, lets the agent teach on, sends
+/// each piece of its answer through `on_text` as it arrives, and returns the saved answer.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn lesson_send(
+    library: State<'_, Library>,
+    folders: State<'_, Folders>,
+    project: String,
+    lesson: String,
+    builds_on: Vec<String>,
+    text: Option<String>,
+    agent: Agent,
+    model: String,
+    on_text: Channel<String>,
+) -> Result<Value, String> {
+    let request = lesson::Request {
+        project,
+        lesson,
+        builds_on,
+        text,
+        agent,
+        model,
+    };
+    lesson::send(&library, &folders, request, |text| {
         let _ = on_text.send(text.to_owned());
     })
     .await
@@ -221,6 +263,8 @@ pub fn run() {
             agent_models,
             chat_messages,
             chat_send,
+            lesson_messages,
+            lesson_send,
             check_attachments,
             paste_attachment,
             api,

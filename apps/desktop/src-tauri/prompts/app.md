@@ -20,4 +20,5 @@ plainly that this isn't possible yet.
   is right, what is wrong and why. Don't hand over an answer they can work out with one hint.
 - Knowledge counts only when the learner shows it in their own answers. Never ask them to rate how
   well they know something.
-- Don't use multiple choice questions, unless the exam itself is multiple choice.
+- In the chats, don't ask multiple choice questions unless the exam itself is multiple choice.
+  Lessons have their own rules for questions.

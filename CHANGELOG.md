@@ -7,6 +7,7 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - The chats talk to real agents: Claude Code or Codex on this computer, with their own sign-in. Claude Code's answer appears as it's written. Pick the agent and model under the chat box.
 - Chats are saved, the general one and each project's own, on this computer or on your server, and they move along with "Move to server". The server needs this version for it.
 - Drop files on a chat, or paste a screenshot with Ctrl+V, and the agent reads them: images, PDFs, Word and PowerPoint files, and text or code. The files stay on this computer; the chat keeps their names.
+- Lessons are real: an agent teaches the idea one small step at a time, with formulas, and ends each step with a question it picks itself, multiple choice or open. Pick an answer with the number keys and say why; the agent reads your reasoning and builds on it. Every lesson is saved with its idea, so you can leave and pick it up later. The server needs this version for it.
 
 ## [0.1.0] - 2026-12-06
 

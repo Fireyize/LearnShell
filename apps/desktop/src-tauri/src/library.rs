@@ -234,20 +234,38 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category, project and chat on this computer to the connected server, then
+    /// Moves every category, project, chat and lesson on this computer to the connected server, then
     /// removes them here. Returns how many projects moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
         let categories = self.local(Method::GET, "/categories", None).await?;
         let projects = self.local_projects().await?;
-        let mut messages = self.local_messages(None).await?;
+        let mut messages = self
+            .local_messages(&crate::chat::messages_path(None))
+            .await?;
+        let mut lessons = Vec::new();
         for project in &projects {
-            messages.extend(self.local_messages(Some(id(project)?)).await?);
+            let project = id(project)?;
+            messages.extend(
+                self.local_messages(&crate::chat::messages_path(Some(project)))
+                    .await?,
+            );
+            lessons.extend(
+                self.local_messages(&crate::lesson::all_messages_path(project))
+                    .await?,
+            );
         }
+        // An older server would skip the chats without a word, or file the lessons in the chats,
+        // and they'd be lost here.
         if !messages.is_empty() {
-            // An older server would skip the chats without a word, and they'd be lost here.
             self.remote(&server, Method::GET, "/messages", None).await?;
         }
+        if let Some(lesson) = lessons.first() {
+            let project = lesson["projectId"].as_str().unwrap_or_default();
+            let path = crate::lesson::all_messages_path(project);
+            self.remote(&server, Method::GET, &path, None).await?;
+        }
+        messages.extend(lessons);
         let library =
             json!({ "categories": categories, "projects": projects, "messages": messages });
         self.remote(&server, Method::POST, "/import", Some(&library))
@@ -282,11 +300,8 @@ impl Library {
         }
     }
 
-    async fn local_messages(&self, project: Option<&str>) -> Result<Vec<Value>, String> {
-        match self
-            .local(Method::GET, &crate::chat::messages_path(project), None)
-            .await?
-        {
+    async fn local_messages(&self, path: &str) -> Result<Vec<Value>, String> {
+        match self.local(Method::GET, path, None).await? {
             Value::Array(messages) => Ok(messages),
             _ => Err("the local data is damaged".into()),
         }
@@ -469,6 +484,17 @@ mod tests {
                 .await
                 .unwrap();
         }
+        library
+            .request(
+                "POST",
+                "/lessons/messages",
+                Some(
+                    &json!({ "projectId": "ml", "lesson": "Gradient", "author": "you",
+                              "text": "Why minus?" }),
+                ),
+            )
+            .await
+            .unwrap();
 
         assert_eq!(
             library
@@ -499,6 +525,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(chat[0]["text"], "What is a gradient?");
+        assert_eq!(chat.as_array().unwrap().len(), 1);
+        let lesson = library
+            .request("GET", "/lessons/messages?project=ml&lesson=Gradient", None)
+            .await
+            .unwrap();
+        assert_eq!(lesson[0]["text"], "Why minus?", "the lesson moved too");
         let general = library.request("GET", "/messages", None).await.unwrap();
         assert_eq!(general[0]["text"], "Hi");
         assert_eq!(

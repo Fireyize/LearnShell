@@ -272,14 +272,3 @@ export const SESSIONS: Session[] = [
   session(20, "os", "Practice exam 2", "Practice exam", 60),
   session(21, "os", "Processes and threads", "Review", 15),
 ];
-
-/** Lesson openings written out for the prototype; other ideas get a placeholder. */
-export const LESSON_TEXT: Record<string, { paragraphs: string[]; question: string }> = {
-  "Gradient descent": {
-    paragraphs: [
-      "You already know the gradient points in the direction where the loss rises fastest.",
-      "So if we want the loss to go down, the obvious move is to step the other way: take the current weights and subtract a small multiple of the gradient. Repeat, and the weights slide downhill on the loss surface.",
-    ],
-    question: "Why do we subtract the gradient instead of adding it? Explain it in your own words.",
-  },
-};
