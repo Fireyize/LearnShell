@@ -27,8 +27,7 @@ export function SettingsView() {
     <div className="mx-auto max-w-2xl px-8 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
 
-      {/* Experiment: compare icon sets, then keep one and remove this switch. */}
-      <Section title="Icons (experiment)">
+      <Section title="Icons">
         <div className="flex gap-1 p-1.5">
           {ICON_STYLES.map((style) => (
             <button

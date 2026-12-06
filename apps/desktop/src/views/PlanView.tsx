@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { ExamFacts } from "../components/ExamFacts";
 import { Icon } from "../icons/Icon";
+import { tint } from "../lib/color";
 import { PROJECTS, SESSIONS, projectById, type Project, type Session } from "../data/sample";
 import { addDays, mondayOf, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import type { OpenLesson } from "../view";
@@ -9,7 +11,6 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MAX_IN_CELL = 4;
 
 /** The project colour mixed into black, for blocks that stay calm on an OLED screen. */
-const tint = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, #000)`;
 
 interface PlanViewProps {
   onOpenLesson: (lesson: OpenLesson) => void;
@@ -161,23 +162,15 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
 
 function ExamCard({ project }: { project: Project }) {
   if (!project.exam) return null;
-  const { professor, place, format, allowed } = project.exam;
   return (
     <div className="overflow-hidden rounded-lg" style={{ background: tint(project.color, 22) }}>
       <div className="flex items-center gap-2 px-3 py-2.5 font-semibold text-bg" style={{ background: project.color }}>
         <Icon name="cap" className="size-4" />
         {project.name} exam
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 p-3 text-xs">
-        <dt className="text-muted">Professor</dt>
-        <dd>{professor}</dd>
-        <dt className="text-muted">Place</dt>
-        <dd>{place}</dd>
-        <dt className="text-muted">Format</dt>
-        <dd>{format}</dd>
-        <dt className="text-muted">Allowed</dt>
-        <dd>{allowed}</dd>
-      </dl>
+      <div className="p-3 text-xs">
+        <ExamFacts exam={project.exam} color={project.color} />
+      </div>
     </div>
   );
 }

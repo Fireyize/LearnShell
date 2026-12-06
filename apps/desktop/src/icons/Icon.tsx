@@ -5,7 +5,7 @@ import { useIconStyle } from "./style";
 
 type Entry = { lucide: L.LucideIcon; phosphor: P.Icon; emoji: EmojiName };
 
-/** Every icon the app uses, drawn in each icon set being compared. */
+/** Every icon the app uses, drawn in each icon set the learner can pick in Settings. */
 const ICONS = {
   calendar: { lucide: L.CalendarDays, phosphor: P.CalendarDotsIcon, emoji: "spiral-calendar" },
   chat: { lucide: L.MessageSquare, phosphor: P.ChatCircleIcon, emoji: "speech-balloon" },
@@ -51,6 +51,10 @@ const ICONS = {
   handshake: { lucide: L.Link, phosphor: P.HandshakeIcon, emoji: "handshake" },
   hourglass: { lucide: L.Clock, phosphor: P.HourglassIcon, emoji: "hourglass-not-done" },
   bolt: { lucide: L.Workflow, phosphor: P.LightningIcon, emoji: "high-voltage" },
+  format: { lucide: L.ClipboardList, phosphor: P.ExamIcon, emoji: "writing-hand" },
+  teacher: { lucide: L.User, phosphor: P.ChalkboardTeacherIcon, emoji: "teacher" },
+  pin: { lucide: L.MapPin, phosphor: P.MapPinIcon, emoji: "round-pushpin" },
+  allowed: { lucide: L.CircleCheck, phosphor: P.CheckCircleIcon, emoji: "check-mark-button" },
 } satisfies Record<string, Entry>;
 
 export type IconName = keyof typeof ICONS;

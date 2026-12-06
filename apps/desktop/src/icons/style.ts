@@ -1,14 +1,11 @@
 import { useSyncExternalStore } from "react";
 
-/**
- * Which icon set the app draws. An experiment: the owner compares the sets in Settings,
- * then the losers and this switch go away.
- */
+/** Which icon set the app draws; the learner picks it in Settings. */
 export type IconStyle = "lucide" | "phosphor" | "emoji";
 
 export const ICON_STYLES: { id: IconStyle; label: string }[] = [
-  { id: "lucide", label: "Lucide" },
   { id: "phosphor", label: "Phosphor" },
+  { id: "lucide", label: "Lucide" },
   { id: "emoji", label: "Emoji" },
 ];
 
@@ -22,7 +19,7 @@ function read(): IconStyle {
   } catch {
     // Storage can be unavailable; fall back to the default.
   }
-  return "lucide";
+  return "phosphor";
 }
 
 let current = read();
