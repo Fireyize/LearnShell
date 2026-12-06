@@ -10,3 +10,7 @@ export interface OpenLesson {
   project: string;
   title: string;
 }
+
+export function sameView(a: View, b: View): boolean {
+  return a.kind === b.kind && (a.kind !== "project" || (b.kind === "project" && a.id === b.id));
+}

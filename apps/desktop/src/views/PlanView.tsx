@@ -67,17 +67,13 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
   const exams = examsOn(offset);
   const sessions = sessionsOn(offset);
   const hidden = Math.max(0, exams.length + sessions.length - MAX_IN_CELL);
-  // A day with a single entry is painted in its project's colour, so it reads at a glance.
-  const entries = [...exams, ...sessions.map((session) => projectById(session.project))];
-  const only = entries.length === 1 ? entries[0] : undefined;
 
   return (
     <button
       type="button"
       onClick={onSelect}
-      style={only ? { background: tint(only.color, 26) } : undefined}
-      className={`flex min-h-0 flex-col gap-1.5 overflow-hidden border-line p-1.5 text-left transition-[background-color,box-shadow] duration-150 [&:not(:nth-child(7n))]:border-r [&:nth-child(n+8)]:border-t ${
-        selected ? "bg-hover shadow-[inset_0_0_0_1px_var(--line-strong)]" : only ? "hover:brightness-125" : "hover:bg-raised"
+      className={`flex min-h-0 flex-col gap-1.5 overflow-hidden border-line p-1.5 text-left transition-colors duration-150 [&:not(:nth-child(7n))]:border-r [&:nth-child(n+8)]:border-t ${
+        selected ? "bg-hover" : "hover:bg-raised"
       } ${offset < 0 ? "opacity-40" : ""}`}
     >
       <span
@@ -97,21 +93,15 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
           <span className="truncate">{project.name} exam</span>
         </span>
       ))}
-      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map((session) =>
-        only ? (
-          <span key={session.title} className="truncate px-1 text-xs font-medium">
-            {session.title}
-          </span>
-        ) : (
-          <span
-            key={`${session.project}-${session.title}`}
-            className="truncate rounded-md px-2 py-1.5 text-xs font-medium"
-            style={{ background: tint(projectById(session.project).color, 30) }}
-          >
-            {session.title}
-          </span>
-        ),
-      )}
+      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map((session) => (
+        <span
+          key={`${session.project}-${session.title}`}
+          className="truncate rounded-md px-2 py-1.5 text-xs font-medium"
+          style={{ background: tint(projectById(session.project).color, 30) }}
+        >
+          {session.title}
+        </span>
+      ))}
       {hidden > 0 && <span className="px-1 text-xs text-faint">+{hidden} more</span>}
     </button>
   );

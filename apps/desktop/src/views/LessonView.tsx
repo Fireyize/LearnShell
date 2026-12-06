@@ -1,13 +1,15 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LESSON_TEXT, projectById } from "../data/sample";
 import type { OpenLesson } from "../view";
 
 interface LessonViewProps {
   lesson: OpenLesson;
+  onLeave: () => void;
 }
 
 /** A lesson fills the whole window: only the material and the answer box. */
-export function LessonView({ lesson }: LessonViewProps) {
+export function LessonView({ lesson, onLeave }: LessonViewProps) {
   const text = LESSON_TEXT[lesson.title] ?? {
     paragraphs: [`The lesson on ${lesson.title} starts here.`],
     question: "The agent's first question appears here.",
@@ -28,8 +30,16 @@ export function LessonView({ lesson }: LessonViewProps) {
 
   return (
     <section className="fixed inset-0 z-10 flex animate-fade flex-col bg-bg">
-      <div className="flex justify-between px-5 py-3.5 text-xs text-faint">
-        <span>
+      <div className="flex items-center justify-between px-3 py-2 text-xs text-faint">
+        <span className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onLeave}
+            aria-label="Back"
+            className="flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
           {projectById(lesson.project).name} · {lesson.title}
         </span>
         <span>

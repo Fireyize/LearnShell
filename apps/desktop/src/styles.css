@@ -70,6 +70,12 @@ body {
   }
 }
 
+/* While a panel edge is dragged: keep the resize cursor and don't select text. */
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
 kbd {
   @apply rounded border border-line px-1.5 font-mono text-[0.6875rem] text-faint;
 }

@@ -1,10 +1,12 @@
 import type { LucideIcon } from "lucide-react";
 import { FileText, NotebookPen, Presentation, Subtitles } from "lucide-react";
 import { Chat } from "../components/Chat";
+import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
 import { PROJECT_CHAT, type Project, type Source, type SourceKind } from "../data/sample";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import { useFileDrop } from "../lib/useFileDrop";
+import { usePanelWidth } from "../lib/usePanelWidth";
 import type { OpenLesson } from "../view";
 
 const SOURCE_ICON: Record<SourceKind, LucideIcon> = {
@@ -25,6 +27,7 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
   const dragging = useFileDrop((paths) => onAddSources(paths.map(sourceFromPath)));
   const Icon = project.icon;
   const exam = project.exam;
+  const chat = usePanelWidth("project-chat", 360, 280, 720, "left");
 
   return (
     <div className="relative flex h-full">
@@ -73,7 +76,8 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
         )}
       </div>
 
-      <aside className="w-80 shrink-0 border-l border-line">
+      <aside className="relative shrink-0 border-l border-line" style={{ width: chat.width }}>
+        <ResizeHandle edge="left" onPointerDown={chat.startDrag} />
         <Chat
           initial={PROJECT_CHAT[project.id] ?? []}
           placeholder="Change the tree, add material, ask anything"
