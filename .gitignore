@@ -1,0 +1,30 @@
+# Build output
+target/
+dist/
+node_modules/
+coverage/
+
+# Local agent instructions & private notes (repo will go public)
+AGENTS.md
+CLAUDE.md
+TODO.md
+*.local.md
+.agents/
+.claude/
+
+# Secrets & local data
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.log
+data/
+
+# Editors & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
