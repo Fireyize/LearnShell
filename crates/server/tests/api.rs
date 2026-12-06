@@ -14,7 +14,7 @@ const KEY: &str = "test-key-that-is-long-enough-1234";
 async fn server(key: Option<&str>) -> (Router, TempDir) {
     let dir = TempDir::new().unwrap();
     let db = learnshell_server::db::open(dir.path()).await.unwrap();
-    (learnshell_server::app(db, key), dir)
+    (learnshell_server::app(db, key, None), dir)
 }
 
 async fn call(
@@ -260,4 +260,88 @@ async fn import_keeps_ids_joins_categories_by_name_and_is_all_or_nothing() {
     assert_eq!(status, StatusCode::CONFLICT);
     let (_, categories) = call(&app, "GET", "/api/categories", None, None).await;
     assert_eq!(categories.as_array().unwrap().len(), 2);
+}
+
+/// A server with a known pairing code, written the way a person might type it.
+async fn pairing_server() -> (Router, String, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let db = learnshell_server::db::open(dir.path()).await.unwrap();
+    let code = learnshell_server::pairing::Code::new();
+    let typed = code.to_string().to_lowercase();
+    (
+        learnshell_server::app(db, Some(KEY), Some(code)),
+        typed,
+        dir,
+    )
+}
+
+#[tokio::test]
+async fn pairing_trades_the_code_once_for_a_device_key() {
+    let (app, code, _dir) = pairing_server().await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": "AAAA-AAAA", "name": "Laptop" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, paired) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": code, "name": "Laptop" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let device_key = paired["key"].as_str().unwrap();
+    assert_eq!(
+        call(&app, "GET", "/api/categories", Some(device_key), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/categories", Some(KEY), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": code, "name": "Phone" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the code works only once");
+}
+
+#[tokio::test]
+async fn wrong_tries_use_the_pairing_code_up() {
+    let (app, code, _dir) = pairing_server().await;
+    for _ in 0..5 {
+        call(
+            &app,
+            "POST",
+            "/pair",
+            None,
+            Some(json!({ "code": "AAAA-AAAA", "name": "Guess" })),
+        )
+        .await;
+    }
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": code, "name": "Laptop" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

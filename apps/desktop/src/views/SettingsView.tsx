@@ -95,7 +95,7 @@ function ServerSection() {
   const { reload } = useLibrary();
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [address, setAddress] = useState("");
-  const [key, setKey] = useState("");
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,8 +119,8 @@ function ServerSection() {
   const connect = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await connectServer(address, key);
-      setKey("");
+      await connectServer(address, code);
+      setCode("");
     });
   };
 
@@ -140,11 +140,23 @@ function ServerSection() {
               className={FIELD}
             />
           </Row>
-          <Row label="Access key">
-            <input type="password" value={key} onChange={(event) => setKey(event.target.value)} className={FIELD} />
+          <Row
+            label={
+              <span>
+                Pairing code
+                <span className="block text-xs text-faint">In the server's log in Portainer.</span>
+              </span>
+            }
+          >
+            <input
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              placeholder="ABCD-2345"
+              className={FIELD}
+            />
           </Row>
           <Row label={error ?? ""}>
-            <button type="submit" disabled={busy || !address.trim() || !key.trim()} className={BUTTON}>
+            <button type="submit" disabled={busy || !address.trim() || !code.trim()} className={BUTTON}>
               Connect
             </button>
           </Row>

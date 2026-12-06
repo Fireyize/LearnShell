@@ -48,9 +48,9 @@ async fn server_status(library: State<'_, Library>) -> Result<Status, String> {
 async fn connect_server(
     library: State<'_, Library>,
     address: String,
-    key: String,
+    code: String,
 ) -> Result<(), String> {
-    library.connect(&address, &key).await
+    library.connect(&address, &code).await
 }
 
 #[tauri::command]

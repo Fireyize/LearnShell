@@ -45,8 +45,9 @@ export function serverStatus(): Promise<ServerStatus> {
   return invoke("server_status");
 }
 
-export function connectServer(address: string, key: string): Promise<void> {
-  return invoke("connect_server", { address, key });
+/** Pairs with the server using the pairing code from its log. The server's access key works too. */
+export function connectServer(address: string, code: string): Promise<void> {
+  return invoke("connect_server", { address, code });
 }
 
 export function disconnectServer(): Promise<void> {

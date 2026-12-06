@@ -81,7 +81,7 @@ impl Library {
         let server_file = app_dir.join(SERVER_FILE);
         let server = saved_server(&server_file);
         Ok(Self {
-            local: learnshell_server::app(db, None),
+            local: learnshell_server::app(db, None, None),
             local_is_new: AtomicBool::new(local_is_new),
             server_file,
             server: RwLock::new(server),
@@ -129,9 +129,10 @@ impl Library {
         })
     }
 
-    /// Checks that `address` is a LearnShell server that accepts `key`, then keeps using it.
-    pub async fn connect(&self, address: &str, key: &str) -> Result<(), String> {
-        let server = self.checked(address, key).await?;
+    /// Pairs with the LearnShell server at `address` using the pairing code from its log (or its
+    /// access key), then keeps using it.
+    pub async fn connect(&self, address: &str, code: &str) -> Result<(), String> {
+        let server = self.checked(address, code).await?;
         key_entry()?
             .set_password(&server.key)
             .map_err(|error| format!("couldn't save the key: {error}"))?;
@@ -145,31 +146,53 @@ impl Library {
         Ok(())
     }
 
-    /// The server at `address`, once it has answered like a LearnShell server that accepts `key`.
-    async fn checked(&self, address: &str, key: &str) -> Result<Server, String> {
-        let key = key.trim();
-        if key.is_empty() {
-            return Err("enter the access key".into());
+    /// The server at `address`, once it has answered like a LearnShell server and accepted `code`:
+    /// a pairing code, which it trades for a key for this device, or the server's access key.
+    async fn checked(&self, address: &str, code: &str) -> Result<Server, String> {
+        let code = code.trim();
+        if code.is_empty() {
+            return Err("enter the pairing code".into());
         }
-        let server = Server {
-            address: normalized(address)?,
-            key: key.to_owned(),
-        };
-        let health: Option<Value> = match self
-            .http
-            .get(format!("{}/health", server.address))
-            .send()
-            .await
-        {
+        let address = normalized(address)?;
+        let health: Option<Value> = match self.http.get(format!("{address}/health")).send().await {
             Ok(response) => response.json().await.ok(),
             Err(error) => return Err(unreachable(&error)),
         };
         if health.is_none_or(|health| health["status"] != "ok") {
             return Err("that address doesn't answer like a LearnShell server".into());
         }
+        let key = if is_pairing_code(code) {
+            self.pair(&address, code).await?
+        } else {
+            code.to_owned()
+        };
+        let server = Server { address, key };
         self.remote(&server, Method::GET, "/categories", None)
             .await?;
         Ok(server)
+    }
+
+    /// Trades a pairing code for this device's own key.
+    async fn pair(&self, address: &str, code: &str) -> Result<String, String> {
+        let name = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "LearnShell app".into());
+        let response = self
+            .http
+            .post(format!("{address}/pair"))
+            .json(&json!({ "code": code, "name": name }))
+            .send()
+            .await
+            .map_err(|error| unreachable(&error))?;
+        let status = response.status().as_u16();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| unreachable(&error))?;
+        answer(status, &bytes)?["key"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "the server didn't send a key".into())
     }
 
     /// Forgets the server and its key. The app goes back to the data on this computer.
@@ -304,6 +327,11 @@ fn normalized(address: &str) -> Result<String, String> {
     Ok(address.trim_end_matches('/').to_owned())
 }
 
+/// Pairing codes look like `ABCD-2345`; anything longer is taken as the server's access key.
+fn is_pairing_code(text: &str) -> bool {
+    text.len() <= 9 && text.chars().filter(char::is_ascii_alphanumeric).count() == 8
+}
+
 /// Turns a response into its JSON, or into an error message a person can act on.
 fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
     if (200..300).contains(&status) {
@@ -345,14 +373,18 @@ mod tests {
 
     const KEY: &str = "test-key-that-is-long-enough-1234";
 
-    /// A LearnShell server on a free port of this computer, for as long as the test runs.
-    async fn home_server() -> (String, TempDir) {
+    /// A LearnShell server on a free port of this computer, for as long as the test runs, with
+    /// its pairing code.
+    async fn home_server() -> (String, String, TempDir) {
         let dir = TempDir::new().unwrap();
         let db = learnshell_server::db::open(dir.path()).await.unwrap();
+        let code = learnshell_server::pairing::Code::new();
+        let typed = code.to_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(axum::serve(listener, learnshell_server::app(db, Some(KEY))).into_future());
-        (address, dir)
+        let app = learnshell_server::app(db, Some(KEY), Some(code));
+        tokio::spawn(axum::serve(listener, app).into_future());
+        (address, typed, dir)
     }
 
     fn library_data() -> Value {
@@ -367,7 +399,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_data_moves_to_the_server_in_one_step() {
-        let (address, _server_dir) = home_server().await;
+        let (address, code, _server_dir) = home_server().await;
         let app_dir = TempDir::new().unwrap();
         let library = Library::open(app_dir.path()).await.unwrap();
         assert!(library.seed_local(&library_data()).await.unwrap());
@@ -384,7 +416,12 @@ mod tests {
                 .unwrap(),
             "the server doesn't accept this access key"
         );
-        let server = library.checked(&address, KEY).await.unwrap();
+        assert!(
+            library.checked(&address, KEY).await.is_ok(),
+            "the access key works too"
+        );
+        let server = library.checked(&address, &code).await.unwrap();
+        assert_ne!(server.key, KEY, "pairing gives this device its own key");
         // Set directly, because `connect` would save the key in this computer's credential store.
         *library.server.write().unwrap() = Some(server);
 

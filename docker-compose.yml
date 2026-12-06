@@ -3,6 +3,10 @@
 # Portainer: Stacks > Add stack > Repository, point it at this repository, and under
 # Environment variables set LEARNSHELL_ACCESS_KEY (make one with `openssl rand -hex 32`).
 #
+# To connect the app: open the container's logs and copy the pairing code (like ABCD-2345).
+# In the app, enter the server's address and that code under Settings > Server. The code works
+# once, for 15 minutes; restart the stack for a new one.
+#
 # Optional variables:
 #   LEARNSHELL_PORT      port on the host (default 4580)
 #   LEARNSHELL_DATA_DIR  host folder for the data, for example /srv/learnshell

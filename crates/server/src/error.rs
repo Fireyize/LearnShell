@@ -16,6 +16,8 @@ pub enum ApiError {
     #[error("{0}")]
     Invalid(String),
     #[error("{0}")]
+    Forbidden(&'static str),
+    #[error("{0}")]
     Conflict(&'static str),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -33,6 +35,7 @@ impl IntoResponse for ApiError {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Database(error) => {
                 tracing::error!(%error, "database error");

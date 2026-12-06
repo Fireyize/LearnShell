@@ -1,4 +1,4 @@
-use learnshell_server::{config::Config, db};
+use learnshell_server::{config::Config, db, pairing};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -24,9 +24,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "LearnShell server listening"
     );
 
+    // A server without a key only listens on this computer, so it has nothing to pair.
+    let pairing_code = config.access_key.as_ref().map(|_| pairing::Code::new());
+    if let Some(code) = &pairing_code {
+        tracing::info!(
+            "Pairing code for a new device: {code}. It works once, for 15 minutes; restart the server for a new one."
+        );
+    }
+
     axum::serve(
         listener,
-        learnshell_server::app(db.clone(), config.access_key.as_deref()),
+        learnshell_server::app(db.clone(), config.access_key.as_deref(), pairing_code),
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;

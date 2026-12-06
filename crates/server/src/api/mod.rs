@@ -18,12 +18,12 @@ pub fn router() -> Router<SqlitePool> {
 }
 
 /// A new id. Version 7 ids sort by creation time.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
 /// Trims `value` and checks it isn't blank or longer than `max` characters.
-fn required(field: &str, value: &str, max: usize) -> Result<String, ApiError> {
+pub(crate) fn required(field: &str, value: &str, max: usize) -> Result<String, ApiError> {
     let value = optional(field, value, max)?;
     if value.is_empty() {
         return Err(ApiError::invalid(format!("{field} is required")));

@@ -2405,10 +2405,12 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "getrandom 0.4.3",
  "http-body-util",
  "learnshell-core",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "subtle",
  "tempfile",
