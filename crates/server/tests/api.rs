@@ -1,0 +1,214 @@
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const KEY: &str = "test-key-that-is-long-enough-1234";
+
+/// A server on a fresh database in a temporary folder, which lives as long as the returned guard.
+async fn server(key: Option<&str>) -> (Router, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let db = learnshell_server::db::open(dir.path()).await.unwrap();
+    (learnshell_server::app(db, key), dir)
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(key) = key {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {key}"));
+    }
+    let body = match body {
+        Some(json) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(json.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json)
+}
+
+fn project(category_id: &Value) -> Value {
+    json!({
+        "categoryId": category_id,
+        "name": "ML Engineering",
+        "icon": "brain",
+        "color": "#60A5FA",
+        "goal": "Pass the exam",
+        "exam": { "date": "2026-12-14", "professor": "Prof. Keller", "format": "Written, 90 min" }
+    })
+}
+
+#[tokio::test]
+async fn health_is_open_and_reports_the_version() {
+    let (app, _dir) = server(Some(KEY)).await;
+    let (status, json) = call(&app, "GET", "/health", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["version"], learnshell_core::VERSION);
+}
+
+#[tokio::test]
+async fn api_needs_the_right_key() {
+    let (app, _dir) = server(Some(KEY)).await;
+    assert_eq!(
+        call(&app, "GET", "/api/categories", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/categories",
+            Some("wrong-key-that-is-long-enough-123"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/categories", Some(KEY), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn categories_are_listed_in_creation_order() {
+    let (app, _dir) = server(None).await;
+    for name in ["University", "Programming"] {
+        let (status, _) = call(
+            &app,
+            "POST",
+            "/api/categories",
+            None,
+            Some(json!({ "name": name })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let (_, list) = call(&app, "GET", "/api/categories", None, None).await;
+    assert_eq!(list[0]["name"], "University");
+    assert_eq!(list[1]["name"], "Programming");
+    assert_eq!(list[1]["position"], 1);
+}
+
+#[tokio::test]
+async fn project_round_trip() {
+    let (app, _dir) = server(None).await;
+    let (_, category) = call(
+        &app,
+        "POST",
+        "/api/categories",
+        None,
+        Some(json!({ "name": "University" })),
+    )
+    .await;
+
+    let (status, created) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        None,
+        Some(project(&category["id"])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["color"], "#60a5fa");
+    assert_eq!(created["exam"]["date"], "2026-12-14");
+    assert_eq!(created["exam"]["place"], "");
+
+    let uri = format!("/api/projects/{}", created["id"].as_str().unwrap());
+    let mut changed = project(&category["id"]);
+    changed["exam"] = Value::Null;
+    let (status, updated) = call(&app, "PUT", &uri, None, Some(changed)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(updated["exam"].is_null());
+
+    assert_eq!(
+        call(&app, "DELETE", &uri, None, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app, "GET", &uri, None, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn bad_projects_are_rejected() {
+    let (app, _dir) = server(None).await;
+    let (_, category) = call(
+        &app,
+        "POST",
+        "/api/categories",
+        None,
+        Some(json!({ "name": "University" })),
+    )
+    .await;
+
+    let mut bad_color = project(&category["id"]);
+    bad_color["color"] = json!("blue");
+    assert_eq!(
+        call(&app, "POST", "/api/projects", None, Some(bad_color))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        None,
+        Some(project(&json!("missing"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn category_with_projects_cannot_be_deleted() {
+    let (app, _dir) = server(None).await;
+    let (_, category) = call(
+        &app,
+        "POST",
+        "/api/categories",
+        None,
+        Some(json!({ "name": "University" })),
+    )
+    .await;
+    call(
+        &app,
+        "POST",
+        "/api/projects",
+        None,
+        Some(project(&category["id"])),
+    )
+    .await;
+
+    let uri = format!("/api/categories/{}", category["id"].as_str().unwrap());
+    assert_eq!(
+        call(&app, "DELETE", &uri, None, None).await.0,
+        StatusCode::CONFLICT
+    );
+}

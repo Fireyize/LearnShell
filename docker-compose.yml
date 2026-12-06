@@ -1,0 +1,24 @@
+# The LearnShell server, for Docker Compose or a Portainer stack.
+#
+# Portainer: Stacks > Add stack > Repository, point it at this repository, and under
+# Environment variables set LEARNSHELL_ACCESS_KEY (make one with `openssl rand -hex 32`).
+#
+# Optional variables:
+#   LEARNSHELL_PORT      port on the host (default 4580)
+#   LEARNSHELL_DATA_DIR  host folder for the data, for example /srv/learnshell
+#                        (default: a Docker volume named learnshell-data).
+#                        The folder must be writable by user 65532: chown -R 65532:65532 <folder>
+services:
+  learnshell:
+    build: .
+    image: learnshell-server
+    restart: unless-stopped
+    ports:
+      - "${LEARNSHELL_PORT:-4580}:4580"
+    environment:
+      LEARNSHELL_ACCESS_KEY: ${LEARNSHELL_ACCESS_KEY:?set LEARNSHELL_ACCESS_KEY to a long random key}
+    volumes:
+      - ${LEARNSHELL_DATA_DIR:-learnshell-data}:/data
+
+volumes:
+  learnshell-data:

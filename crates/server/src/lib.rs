@@ -1,11 +1,27 @@
 //! The LearnShell server: stores learning data and serves the app.
 
-use axum::{Json, Router, routing::get};
-use serde::Serialize;
+mod api;
+mod auth;
+pub mod config;
+pub mod db;
+mod error;
 
-/// Builds the HTTP router with every route the server answers.
-pub fn app() -> Router {
-    Router::new().route("/health", get(health))
+use std::sync::Arc;
+
+use axum::{Json, Router, middleware, routing::get};
+use serde::Serialize;
+use sqlx::SqlitePool;
+
+/// Builds the HTTP router. `/health` is open so monitors can reach it; `/api` needs `access_key`
+/// when one is set.
+pub fn app(db: SqlitePool, access_key: Option<&str>) -> Router {
+    let key: Option<Arc<str>> = access_key.map(Arc::from);
+    let api = api::router()
+        .with_state(db)
+        .layer(middleware::from_fn_with_state(key, auth::require_key));
+    Router::new()
+        .route("/health", get(health))
+        .nest("/api", api)
 }
 
 #[derive(Debug, Serialize)]
@@ -19,29 +35,4 @@ async fn health() -> Json<Health> {
         status: "ok",
         version: learnshell_core::VERSION,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::app;
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-    };
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
-    #[tokio::test]
-    async fn health_reports_ok_and_version() {
-        let response = app()
-            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["status"], "ok");
-        assert_eq!(json["version"], learnshell_core::VERSION);
-    }
 }

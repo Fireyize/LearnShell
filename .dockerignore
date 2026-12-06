@@ -1,0 +1,12 @@
+.git
+target
+**/node_modules
+**/dist
+data
+.env*
+AGENTS.md
+CLAUDE.md
+TODO.md
+*.local.md
+.agents
+.claude
