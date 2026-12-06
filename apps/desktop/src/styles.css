@@ -1,43 +1,40 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
+/* Dark only, on true black: the app is used mostly on an OLED screen. */
 :root {
-  color-scheme: light dark;
-  --bg: oklch(0.985 0.003 240);
-  --surface: oklch(1 0 0);
-  --border: oklch(0.915 0.005 240);
-  --text: oklch(0.22 0.012 240);
-  --muted: oklch(0.53 0.012 240);
-  --accent: oklch(0.56 0.11 190);
-  --accent-fg: oklch(0.99 0 0);
-  --ok: oklch(0.63 0.15 150);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: oklch(0.165 0.006 240);
-    --surface: oklch(0.205 0.008 240);
-    --border: oklch(0.29 0.01 240);
-    --text: oklch(0.95 0.005 240);
-    --muted: oklch(0.68 0.012 240);
-    --accent: oklch(0.74 0.11 190);
-    --accent-fg: oklch(0.17 0.01 240);
-    --ok: oklch(0.74 0.15 150);
-  }
+  color-scheme: dark;
+  --bg: #000;
+  --raised: #0a0a0a;
+  --hover: #141414;
+  --line: #1f1f1f;
+  --line-strong: #2e2e2e;
+  --text: #ededed;
+  --muted: #8f8f8f;
+  --faint: #5c5c5c;
+  --solid: #22c55e;
+  --fading: #f59e0b;
+  --new: #52525b;
 }
 
 @theme inline {
   --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-border: var(--border);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-text: var(--text);
   --color-muted: var(--muted);
-  --color-accent: var(--accent);
-  --color-accent-fg: var(--accent-fg);
-  --color-ok: var(--ok);
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-faint: var(--faint);
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 }
 
 body {
-  @apply bg-bg font-sans text-text antialiased;
+  @apply bg-bg font-sans text-sm text-text antialiased;
+}
+
+kbd {
+  @apply rounded border border-line px-1.5 font-mono text-[11px] text-faint;
 }

@@ -1,44 +1,61 @@
 import { useEffect, useState } from "react";
-import { AgentList } from "./components/AgentList";
-import { Composer } from "./components/Composer";
-import { Logo } from "./components/Logo";
-import { appVersion } from "./lib/commands";
+import { CommandPalette } from "./components/CommandPalette";
+import { Sidebar } from "./components/Sidebar";
+import { PROJECTS, projectById, type Source } from "./data/sample";
+import type { OpenLesson, View } from "./view";
+import { ChatView } from "./views/ChatView";
+import { LessonView } from "./views/LessonView";
+import { PlanView } from "./views/PlanView";
+import { ProjectView } from "./views/ProjectView";
+import { SettingsView } from "./views/SettingsView";
 
 export function App() {
-  const [version, setVersion] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ kind: "plan" });
+  const [lesson, setLesson] = useState<OpenLesson | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sources, setSources] = useState<Record<string, Source[]>>(() =>
+    Object.fromEntries(PROJECTS.map((project) => [project.id, project.sources])),
+  );
 
   useEffect(() => {
-    appVersion().then(setVersion, () => setVersion(null));
-  }, []);
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (event.key === "Escape") {
+        // Close the top layer only: the palette first, then the lesson.
+        if (paletteOpen) setPaletteOpen(false);
+        else setLesson(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paletteOpen]);
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="flex items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <Logo className="size-7" />
-          <span className="text-[15px] font-semibold tracking-tight">LearnShell</span>
-        </div>
-        {version && (
-          <span className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted">
-            v{version}
-          </span>
+    <div className="flex h-screen">
+      <Sidebar view={view} onNavigate={setView} />
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        {view.kind === "plan" && <PlanView onOpenLesson={setLesson} />}
+        {view.kind === "chat" && <ChatView />}
+        {view.kind === "settings" && <SettingsView />}
+        {view.kind === "project" && (
+          <ProjectView
+            key={view.id}
+            project={projectById(view.id)}
+            sources={sources[view.id] ?? []}
+            onAddSources={(added) =>
+              setSources((all) => ({ ...all, [view.id]: [...(all[view.id] ?? []), ...added] }))
+            }
+            onOpenLesson={setLesson}
+          />
         )}
-      </header>
-
-      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-12 px-6 pb-16">
-        <section className="flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight">What do you want to learn?</h1>
-            <p className="text-[15px] leading-relaxed text-muted">
-              Name a topic. LearnShell finds out what you already know, plans the path from there,
-              and teaches you step by step.
-            </p>
-          </div>
-          <Composer />
-        </section>
-
-        <AgentList />
       </main>
+
+      {lesson && <LessonView lesson={lesson} />}
+      {paletteOpen && (
+        <CommandPalette onNavigate={setView} onOpenLesson={setLesson} onClose={() => setPaletteOpen(false)} />
+      )}
     </div>
   );
 }

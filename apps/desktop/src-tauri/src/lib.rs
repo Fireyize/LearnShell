@@ -2,7 +2,7 @@
 
 use learnshell_agents::AgentStatus;
 
-/// The app version, for the footer and the update check.
+/// The app version, shown in settings and used by the update check.
 #[tauri::command]
 fn app_version() -> &'static str {
     learnshell_core::VERSION

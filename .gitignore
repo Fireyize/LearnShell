@@ -21,7 +21,7 @@ TODO.md
 *.sqlite-wal
 *.db
 *.log
-data/
+/data/
 
 # Editors & OS
 .idea/
