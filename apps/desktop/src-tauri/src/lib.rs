@@ -44,22 +44,19 @@ async fn server_status(library: State<'_, Library>) -> Result<Status, String> {
     library.status().await
 }
 
+/// Connects the server and returns how many projects moved there from this computer.
 #[tauri::command]
 async fn connect_server(
     library: State<'_, Library>,
     address: String,
     code: String,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     library.connect(&address, &code).await
 }
 
 #[tauri::command]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri hands commands their state by value"
-)]
-fn disconnect_server(library: State<'_, Library>) -> Result<(), String> {
-    library.disconnect()
+async fn disconnect_server(library: State<'_, Library>) -> Result<(), String> {
+    library.disconnect().await
 }
 
 /// Moves the data on this computer to the connected server and returns how many projects moved.

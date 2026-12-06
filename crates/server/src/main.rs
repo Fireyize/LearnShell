@@ -27,9 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A server without a key only listens on this computer, so it has nothing to pair.
     let pairing_code = config.access_key.as_ref().map(|_| pairing::Code::new());
     if let Some(code) = &pairing_code {
-        tracing::info!(
-            "Pairing code for a new device: {code}. It works once, for 15 minutes; restart the server for a new one."
-        );
+        code.announce();
     }
 
     axum::serve(

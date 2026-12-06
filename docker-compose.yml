@@ -5,9 +5,9 @@
 # Portainer: Stacks > Add stack > Repository, point it at this repository, and under
 # Environment variables set LEARNSHELL_ACCESS_KEY (make one with `openssl rand -hex 32`).
 #
-# To connect the app: open the container's logs and copy the pairing code (like ABCD-2345).
-# In the app, enter the server's address and that code under Settings > Server. The code works
-# once, for 15 minutes; restart the stack for a new one.
+# To connect the app: open the server's address in a browser (Portainer's port link) to copy it,
+# and copy the newest pairing code (like ABCD-2345) from the container's logs. Enter both in the
+# app under Settings > Server. Each code works for one device; then a new one appears in the log.
 #
 # Optional variables:
 #   LEARNSHELL_PORT      port on the host (default 4580)

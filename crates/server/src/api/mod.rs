@@ -1,6 +1,7 @@
 //! The JSON API under `/api`. Every route here needs the access key.
 
 mod categories;
+mod device;
 mod import;
 mod projects;
 
@@ -15,6 +16,7 @@ pub fn router() -> Router<SqlitePool> {
         .merge(categories::router())
         .merge(projects::router())
         .merge(import::router())
+        .merge(device::router())
 }
 
 /// A new id. Version 7 ids sort by creation time.

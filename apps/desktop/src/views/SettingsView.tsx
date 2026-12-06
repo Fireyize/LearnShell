@@ -97,39 +97,50 @@ function ServerSection() {
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** What the last action did, or why it failed. */
+  const [message, setMessage] = useState<string | null>(null);
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
 
-  const refresh = useCallback(() => serverStatus().then(setStatus, (reason) => setError(String(reason))), []);
+  const refresh = useCallback(
+    () =>
+      serverStatus().then((next) => {
+        setStatus(next);
+        // The last server's address, so connecting again only needs a code.
+        setAddress((typed) => typed || (next.address ?? ""));
+      }, (reason) => setMessage(String(reason))),
+    [],
+  );
   useEffect(() => void refresh(), [refresh]);
 
   /** Runs one server action, then shows the data from wherever it lives now. */
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
-    setError(null);
+    setMessage(null);
     try {
-      await action();
-      await Promise.all([refresh(), reload()]);
+      setMessage(await action());
     } catch (reason) {
-      setError(String(reason));
+      setMessage(String(reason));
     } finally {
+      await Promise.all([refresh(), reload()]);
       setBusy(false);
+      setConfirmingDisconnect(false);
     }
   };
 
   const connect = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await connectServer(address, code);
+      const moved = await connectServer(address, code);
       setCode("");
+      return moved > 0 ? `Connected. ${projects(moved)} moved to the server.` : "Connected.";
     });
   };
 
   if (!status) return null;
-  const projects = (count: number) => `${count} ${count === 1 ? "project" : "projects"}`;
 
   return (
     <Section title="Server">
-      {status.address === null ? (
+      {!status.connected ? (
         <form onSubmit={connect}>
           <Row label="Data" value="on this computer" />
           <Row label="Address">
@@ -140,14 +151,7 @@ function ServerSection() {
               className={FIELD}
             />
           </Row>
-          <Row
-            label={
-              <span>
-                Pairing code
-                <span className="block text-xs text-faint">In the server's log in Portainer.</span>
-              </span>
-            }
-          >
+          <Row label={<Labelled text="Pairing code" hint="The newest one in the server's log in Portainer." />}>
             <input
               value={code}
               onChange={(event) => setCode(event.target.value)}
@@ -155,43 +159,89 @@ function ServerSection() {
               className={FIELD}
             />
           </Row>
-          <Row label={error ?? ""}>
+          <Row label={message ?? ""}>
             <button type="submit" disabled={busy || !address.trim() || !code.trim()} className={BUTTON}>
-              Connect
+              {busy ? "Connecting…" : "Connect"}
             </button>
           </Row>
         </form>
       ) : (
         <>
-          <Row label="Address" value={status.address} />
+          <Row label="Address" value={status.address ?? ""} />
           <Row label="Status" value={status.problem ?? "connected"} />
           {status.localProjects > 0 && (
             <Row
               label={
-                <span>
-                  {projects(status.localProjects)} on this computer
-                  <span className="block text-xs text-faint">Moving deletes them here once the server has them.</span>
-                </span>
+                <Labelled
+                  text={`${projects(status.localProjects)} on this computer`}
+                  hint="Moving deletes them here once the server has them."
+                />
               }
             >
               <button
                 type="button"
                 disabled={busy || status.problem !== null}
-                onClick={() => void run(moveToServer)}
+                onClick={() =>
+                  void run(async () => `${projects(await moveToServer())} moved to the server.`)
+                }
                 className={BUTTON}
               >
                 Move to server
               </button>
             </Row>
           )}
-          <Row label={error ?? ""}>
-            <button type="button" disabled={busy} onClick={() => void run(disconnectServer)} className={BUTTON}>
-              Disconnect
-            </button>
-          </Row>
+          {confirmingDisconnect ? (
+            <Row
+              label={
+                <Labelled
+                  text="Disconnect?"
+                  hint="Your projects stay on the server. Connecting again needs a new code from its log."
+                />
+              }
+            >
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setConfirmingDisconnect(false)} className={BUTTON}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await disconnectServer();
+                      return null;
+                    })
+                  }
+                  className={BUTTON}
+                >
+                  Disconnect
+                </button>
+              </div>
+            </Row>
+          ) : (
+            <Row label={message ?? ""}>
+              <button type="button" disabled={busy} onClick={() => setConfirmingDisconnect(true)} className={BUTTON}>
+                Disconnect
+              </button>
+            </Row>
+          )}
         </>
       )}
     </Section>
+  );
+}
+
+function projects(count: number) {
+  return `${count} ${count === 1 ? "project" : "projects"}`;
+}
+
+/** A row label with a quieter line of explanation under it. */
+function Labelled({ text, hint }: { text: string; hint: string }) {
+  return (
+    <span>
+      {text}
+      <span className="block text-xs text-faint">{hint}</span>
+    </span>
   );
 }
 

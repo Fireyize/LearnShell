@@ -1,11 +1,11 @@
-//! Pairing: a new device trades a short one-time code from the server's log for its own access
-//! key, so nobody has to copy the long key by hand. The code works once, for a few minutes, and a
-//! few wrong tries use it up. Restarting the server makes a new one.
+//! Pairing: a new device trades a short code from the server's log for its own access key, so
+//! nobody has to copy the long key by hand. A code works until a device uses it; then the log gets
+//! a fresh one. Guessing is too slow to work: the server answers one wrong code per second.
 
 use std::{
     fmt::{self, Write as _},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 
 use axum::{Json, Router, extract::State, routing::post};
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use subtle::ConstantTimeEq;
+use tokio::sync::Mutex;
 
 use crate::{
     api::{new_id, required},
@@ -23,30 +24,32 @@ use crate::{
 /// so every letter is equally likely.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const LENGTH: usize = 8;
-const LIFETIME: Duration = Duration::from_mins(15);
-const ATTEMPTS: u8 = 5;
-const WRONG_CODE: &str = "that pairing code is wrong or used up. Restart the server for a new one";
+/// How long a wrong code holds up every pairing attempt. With 32^8 (about 10^12) codes, guessing
+/// at one per second would take tens of thousands of years.
+const WRONG_CODE_DELAY: Duration = Duration::from_secs(1);
+const WRONG_CODE: &str = "that pairing code is wrong. Use the newest one in the server's log";
 
 /// The current pairing code.
 pub struct Code {
     letters: String,
-    expires: Instant,
-    attempts_left: u8,
 }
 
 impl Code {
-    /// A new random code that works for the next 15 minutes.
+    /// A new random code.
     #[must_use]
     pub fn new() -> Self {
         let letters = random_bytes::<LENGTH>()
             .iter()
             .map(|byte| char::from(ALPHABET[usize::from(byte % 32)]))
             .collect();
-        Self {
-            letters,
-            expires: Instant::now() + LIFETIME,
-            attempts_left: ATTEMPTS,
-        }
+        Self { letters }
+    }
+
+    /// Writes the code to the server's log, where the owner copies it from.
+    pub fn announce(&self) {
+        tracing::info!(
+            "Pairing code for a new device: {self}. In the app, open Settings > Server and enter this server's address and this code."
+        );
     }
 }
 
@@ -67,6 +70,7 @@ impl fmt::Display for Code {
 #[derive(Clone)]
 struct Pairing {
     db: SqlitePool,
+    /// Every attempt holds this lock, so wrong guesses queue up behind the delay.
     code: Arc<Mutex<Option<Code>>>,
 }
 
@@ -104,22 +108,15 @@ async fn pair(
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    {
-        let mut slot = pairing.code.lock().expect("pairing lock");
-        let Some(code) = slot.as_mut() else {
-            return Err(ApiError::Forbidden(WRONG_CODE));
-        };
-        let expired = Instant::now() > code.expires;
-        // Constant time, so response timing reveals nothing about the code.
-        let matches = bool::from(sent.as_bytes().ct_eq(code.letters.as_bytes()));
-        if expired || !matches {
-            code.attempts_left -= 1;
-            if expired || code.attempts_left == 0 {
-                *slot = None;
-            }
-            return Err(ApiError::Forbidden(WRONG_CODE));
-        }
-        *slot = None;
+
+    let mut slot = pairing.code.lock().await;
+    let Some(code) = slot.as_ref() else {
+        return Err(ApiError::Forbidden(WRONG_CODE));
+    };
+    // Constant time, so response timing reveals nothing about the code.
+    if !bool::from(sent.as_bytes().ct_eq(code.letters.as_bytes())) {
+        tokio::time::sleep(WRONG_CODE_DELAY).await;
+        return Err(ApiError::Forbidden(WRONG_CODE));
     }
 
     let key = hex(&random_bytes::<32>());
@@ -129,6 +126,10 @@ async fn pair(
         .bind(key_hash(&key))
         .execute(&pairing.db)
         .await?;
+    // The used code is gone; the next device gets a fresh one from the log.
+    let next = Code::new();
+    next.announce();
+    *slot = Some(next);
     Ok(Json(Paired { key }))
 }
 

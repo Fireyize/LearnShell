@@ -323,10 +323,11 @@ async fn pairing_trades_the_code_once_for_a_device_key() {
 }
 
 #[tokio::test]
-async fn wrong_tries_use_the_pairing_code_up() {
+async fn a_wrong_code_is_answered_slowly_and_the_right_one_still_works() {
     let (app, code, _dir) = pairing_server().await;
-    for _ in 0..5 {
-        call(
+    let started = std::time::Instant::now();
+    for _ in 0..2 {
+        let (status, _) = call(
             &app,
             "POST",
             "/pair",
@@ -334,7 +335,12 @@ async fn wrong_tries_use_the_pairing_code_up() {
             Some(json!({ "code": "AAAA-AAAA", "name": "Guess" })),
         )
         .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(2),
+        "each wrong code costs a second"
+    );
     let (status, _) = call(
         &app,
         "POST",
@@ -343,5 +349,54 @@ async fn wrong_tries_use_the_pairing_code_up() {
         Some(json!({ "code": code, "name": "Laptop" })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "wrong guesses don't use the code up"
+    );
+}
+
+#[tokio::test]
+async fn a_device_can_remove_its_own_key() {
+    let (app, code, _dir) = pairing_server().await;
+    let (_, paired) = call(
+        &app,
+        "POST",
+        "/pair",
+        None,
+        Some(json!({ "code": code, "name": "Laptop" })),
+    )
+    .await;
+    let device_key = paired["key"].as_str().unwrap();
+    assert_eq!(
+        call(&app, "DELETE", "/api/device", Some(device_key), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/categories", Some(device_key), None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/categories", Some(KEY), None)
+            .await
+            .0,
+        StatusCode::OK,
+        "the server's own key isn't affected"
+    );
+}
+
+#[tokio::test]
+async fn a_browser_at_the_address_gets_the_connect_page() {
+    let (app, _dir) = server(Some(KEY)).await;
+    let response = app
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&bytes).contains("pairing code"));
 }

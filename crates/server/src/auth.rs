@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Request, State},
-    http::header::AUTHORIZATION,
+    http::{HeaderMap, header::AUTHORIZATION},
     middleware::Next,
     response::Response,
 };
@@ -29,12 +29,7 @@ pub async fn require_key(
     next: Next,
 ) -> Result<Response, ApiError> {
     if let Some(main) = keys.main {
-        let sent = request
-            .headers()
-            .get(AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .unwrap_or_default();
+        let sent = bearer(request.headers());
         // Constant time, so response timing reveals nothing about the key.
         let is_main = bool::from(sent.as_bytes().ct_eq(main.as_bytes()));
         if !is_main && !is_device(&keys.db, sent).await? {
@@ -42,6 +37,15 @@ pub async fn require_key(
         }
     }
     Ok(next.run(request).await)
+}
+
+/// The key sent as `Authorization: Bearer <key>`, or "" when there is none.
+pub fn bearer(headers: &HeaderMap) -> &str {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .unwrap_or_default()
 }
 
 async fn is_device(db: &SqlitePool, key: &str) -> Result<bool, ApiError> {

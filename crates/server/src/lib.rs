@@ -9,11 +9,12 @@ pub mod pairing;
 
 use std::sync::Arc;
 
-use axum::{Json, Router, middleware, routing::get};
+use axum::{Json, Router, middleware, response::Html, routing::get};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
-/// Builds the HTTP router. `/health` is open so monitors can reach it, and `/pair` so a new device
+/// Builds the HTTP router. `/` shows a browser how to connect the app, `/health` is open so
+/// monitors can reach it, and `/pair` so a new device
 /// can trade `pairing_code` for its own key. `/api` needs `access_key` or a device key when an
 /// access key is set.
 pub fn app(
@@ -29,9 +30,16 @@ pub fn app(
         .with_state(db.clone())
         .layer(middleware::from_fn_with_state(keys, auth::require_key));
     Router::new()
+        .route("/", get(home))
         .route("/health", get(health))
         .merge(pairing::router(db, pairing_code))
         .nest("/api", api)
+}
+
+/// What a browser shows at the server's address, for example from Portainer's port link: how to
+/// connect the app, with the address to copy.
+async fn home() -> Html<&'static str> {
+    Html(include_str!("home.html"))
 }
 
 #[derive(Debug, Serialize)]

@@ -24,7 +24,8 @@ use tower::ServiceExt;
 /// Where the access key is kept in the system's credential store (Windows Credential Manager).
 const KEYRING_SERVICE: &str = "LearnShell";
 const KEYRING_USER: &str = "server access key";
-/// Remembers the connected server's address next to the local data. Holds no secret.
+/// Remembers the server's address next to the local data, also after disconnecting, so connecting
+/// again only needs a code. Holds no secret.
 const SERVER_FILE: &str = "server.json";
 
 pub struct Library {
@@ -52,7 +53,9 @@ struct SavedServer {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// The connected server, or `None` while the data stays on this computer.
+    /// Whether the data lives on the server right now.
+    connected: bool,
+    /// The connected server, or the last one, to fill in when connecting again.
     address: Option<String>,
     /// Why the connected server can't be used right now.
     problem: Option<String>,
@@ -123,15 +126,19 @@ impl Library {
             None => None,
         };
         Ok(Status {
-            address: server.map(|server| server.address),
+            connected: server.is_some(),
+            address: server
+                .map(|server| server.address)
+                .or_else(|| saved_address(&self.server_file)),
             problem,
             local_projects,
         })
     }
 
     /// Pairs with the LearnShell server at `address` using the pairing code from its log (or its
-    /// access key), then keeps using it.
-    pub async fn connect(&self, address: &str, code: &str) -> Result<(), String> {
+    /// access key), then keeps using it. A new, empty server gets this computer's projects right
+    /// away, so they never seem to vanish. Returns how many projects moved.
+    pub async fn connect(&self, address: &str, code: &str) -> Result<usize, String> {
         let server = self.checked(address, code).await?;
         key_entry()?
             .set_password(&server.key)
@@ -142,8 +149,24 @@ impl Library {
         .map_err(|error| error.to_string())?;
         std::fs::write(&self.server_file, saved)
             .map_err(|error| format!("couldn't save the address: {error}"))?;
-        *self.server.write().expect("server lock") = Some(server);
-        Ok(())
+        self.switch_to(server).await
+    }
+
+    /// Keeps the data on `server` from now on, and moves this computer's projects there if the
+    /// server has none yet.
+    async fn switch_to(&self, server: Server) -> Result<usize, String> {
+        *self.server.write().expect("server lock") = Some(server.clone());
+        let server_is_empty = self
+            .remote(&server, Method::GET, "/projects", None)
+            .await?
+            .as_array()
+            .is_some_and(Vec::is_empty);
+        if !server_is_empty || self.local_projects().await?.is_empty() {
+            return Ok(0);
+        }
+        self.move_to_server()
+            .await
+            .map_err(|error| format!("connected, but moving the projects failed: {error}"))
     }
 
     /// The server at `address`, once it has answered like a LearnShell server and accepted `code`:
@@ -195,16 +218,17 @@ impl Library {
             .ok_or_else(|| "the server didn't send a key".into())
     }
 
-    /// Forgets the server and its key. The app goes back to the data on this computer.
-    pub fn disconnect(&self) -> Result<(), String> {
+    /// Stops using the server: removes this device's key there and here, so it can't be used
+    /// again, and keeps the address for next time. The projects stay on the server; the app goes
+    /// back to the data on this computer.
+    pub async fn disconnect(&self) -> Result<(), String> {
+        if let Some(server) = self.server() {
+            // A server that can't be reached keeps the key, but this computer forgets it anyway.
+            let _ = self.remote(&server, Method::DELETE, "/device", None).await;
+        }
         match key_entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(error) => return Err(format!("couldn't remove the key: {error}")),
-        }
-        match std::fs::remove_file(&self.server_file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("couldn't remove the address: {error}")),
         }
         *self.server.write().expect("server lock") = None;
         Ok(())
@@ -299,12 +323,14 @@ impl Library {
 
 /// The server saved by an earlier `connect`, if both its address and its key are still there.
 fn saved_server(server_file: &Path) -> Option<Server> {
-    let saved: SavedServer = serde_json::from_slice(&std::fs::read(server_file).ok()?).ok()?;
+    let address = saved_address(server_file)?;
     let key = key_entry().ok()?.get_password().ok()?;
-    Some(Server {
-        address: saved.address,
-        key,
-    })
+    Some(Server { address, key })
+}
+
+fn saved_address(server_file: &Path) -> Option<String> {
+    let saved: SavedServer = serde_json::from_slice(&std::fs::read(server_file).ok()?).ok()?;
+    Some(saved.address)
 }
 
 fn key_entry() -> Result<keyring::Entry, String> {
@@ -422,15 +448,32 @@ mod tests {
         );
         let server = library.checked(&address, &code).await.unwrap();
         assert_ne!(server.key, KEY, "pairing gives this device its own key");
-        // Set directly, because `connect` would save the key in this computer's credential store.
-        *library.server.write().unwrap() = Some(server);
-
-        assert_eq!(library.status().await.unwrap().local_projects, 1);
-        assert_eq!(library.move_to_server().await.unwrap(), 1);
+        // `switch_to` is what `connect` does after saving the key in the credential store.
+        assert_eq!(
+            library.switch_to(server.clone()).await.unwrap(),
+            1,
+            "an empty server gets this computer's projects right away"
+        );
         assert_eq!(library.status().await.unwrap().local_projects, 0);
         let projects = library.request("GET", "/projects", None).await.unwrap();
         assert_eq!(projects[0]["id"], "ml");
         assert_eq!(projects[0]["name"], "ML Engineering");
+
+        // A second computer with its own projects leaves them in place on a server that has data.
+        let other_dir = TempDir::new().unwrap();
+        let other = Library::open(other_dir.path()).await.unwrap();
+        other
+            .seed_local(&json!({
+                "categories": [{ "id": "c2", "name": "Programming" }],
+                "projects": [{
+                    "id": "rs", "categoryId": "c2", "name": "Rust", "icon": "code",
+                    "color": "#f97316", "goal": "", "exam": null
+                }]
+            }))
+            .await
+            .unwrap();
+        assert_eq!(other.switch_to(server).await.unwrap(), 0);
+        assert_eq!(other.status().await.unwrap().local_projects, 1);
     }
 
     #[tokio::test]

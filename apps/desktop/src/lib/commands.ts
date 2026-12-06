@@ -33,7 +33,9 @@ export function seedLocal(data: unknown): Promise<boolean> {
 }
 
 export interface ServerStatus {
-  /** The connected server, or null while the data stays on this computer. */
+  /** Whether the data lives on the server right now. */
+  connected: boolean;
+  /** The connected server, or the last one, to fill in when connecting again. */
   address: string | null;
   /** Why the connected server can't be used right now. */
   problem: string | null;
@@ -45,11 +47,15 @@ export function serverStatus(): Promise<ServerStatus> {
   return invoke("server_status");
 }
 
-/** Pairs with the server using the pairing code from its log. The server's access key works too. */
-export function connectServer(address: string, code: string): Promise<void> {
+/**
+ * Pairs with the server using the pairing code from its log (the server's access key works too).
+ * An empty server gets this computer's projects right away; resolves to how many moved.
+ */
+export function connectServer(address: string, code: string): Promise<number> {
   return invoke("connect_server", { address, code });
 }
 
+/** Stops using the server and removes this computer's key there. The projects stay on the server. */
 export function disconnectServer(): Promise<void> {
   return invoke("disconnect_server");
 }
