@@ -1,4 +1,6 @@
 # The LearnShell server, for Docker Compose or a Portainer stack.
+# It pulls the finished image that GitHub builds on every change (amd64 and arm64),
+# so nothing is compiled on the server. To update, use Pull and redeploy.
 #
 # Portainer: Stacks > Add stack > Repository, point it at this repository, and under
 # Environment variables set LEARNSHELL_ACCESS_KEY (make one with `openssl rand -hex 32`).
@@ -14,8 +16,7 @@
 #                        The folder must be writable by user 65532: chown -R 65532:65532 <folder>
 services:
   learnshell:
-    build: .
-    image: learnshell-server
+    image: ghcr.io/fireyize/learnshell-server:latest
     restart: unless-stopped
     ports:
       - "${LEARNSHELL_PORT:-4580}:4580"
