@@ -31,10 +31,15 @@
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 }
 
+/* Bigger than the browser default: the owner found 16px too zoomed out. */
+html {
+  font-size: 112.5%;
+}
+
 body {
   @apply bg-bg font-sans text-sm text-text antialiased;
 }
 
 kbd {
-  @apply rounded border border-line px-1.5 font-mono text-[11px] text-faint;
+  @apply rounded border border-line px-1.5 font-mono text-[0.6875rem] text-faint;
 }

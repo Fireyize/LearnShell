@@ -304,6 +304,9 @@ export const SESSIONS: Session[] = [
   session(21, "os", "Processes and threads", "Review", 15),
 ];
 
+/** The agent and model the general chat runs on. */
+export const CHAT_MODEL = "Claude Code · Opus 5.5";
+
 export const CHAT: ChatMessage[] = [
   {
     from: "you",

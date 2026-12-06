@@ -38,7 +38,7 @@ export function LessonView({ lesson }: LessonViewProps) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <article className="mx-auto max-w-[600px] px-8 pt-6 pb-10 text-[15px] leading-[1.7]">
+        <article className="mx-auto max-w-2xl px-8 pt-6 pb-10 text-base leading-[1.7]">
           {text.paragraphs.map((paragraph) => (
             <p key={paragraph} className="mb-3.5">
               {paragraph}
@@ -53,7 +53,7 @@ export function LessonView({ lesson }: LessonViewProps) {
         </article>
       </div>
 
-      <div className="mx-auto w-full max-w-[600px] px-8 pb-6">
+      <div className="mx-auto w-full max-w-2xl px-8 pb-6">
         <textarea
           ref={input}
           value={draft}

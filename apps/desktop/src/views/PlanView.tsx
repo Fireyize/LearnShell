@@ -6,7 +6,10 @@ import type { OpenLesson } from "../view";
 
 const WEEKS = 5;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const MAX_IN_CELL = 3;
+const MAX_IN_CELL = 4;
+
+/** The project colour mixed into black, for blocks that stay calm on an OLED screen. */
+const tint = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, #000)`;
 
 interface PlanViewProps {
   onOpenLesson: (lesson: OpenLesson) => void;
@@ -22,7 +25,7 @@ export function PlanView({ onOpenLesson }: PlanViewProps) {
 
   return (
     <div className="flex h-full">
-      <section className="flex min-w-0 flex-1 flex-col p-6">
+      <section className="flex min-w-0 flex-1 flex-col px-5 py-6">
         <h1 className="mb-4 text-xl font-semibold tracking-tight">
           {today.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}
         </h1>
@@ -70,7 +73,7 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
     <button
       type="button"
       onClick={onSelect}
-      className={`flex min-h-0 flex-col gap-1 overflow-hidden border-line p-2 text-left transition-colors [&:not(:nth-child(7n))]:border-r [&:nth-child(n+8)]:border-t ${
+      className={`flex min-h-0 flex-col gap-1 overflow-hidden border-line p-1.5 text-left transition-colors [&:not(:nth-child(7n))]:border-r [&:nth-child(n+8)]:border-t ${
         selected ? "bg-hover" : "hover:bg-raised"
       } ${offset < 0 ? "opacity-40" : ""}`}
     >
@@ -82,17 +85,27 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
         {date.getDate()}
       </span>
       {exams.map((project) => (
-        <span key={project.id} className="flex items-center gap-1.5 truncate text-xs font-medium">
-          <GraduationCap className="size-3.5 shrink-0" style={{ color: project.color }} />
-          <span className="truncate">{project.name}</span>
+        <span
+          key={project.id}
+          className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-semibold text-bg"
+          style={{ background: project.color }}
+        >
+          <GraduationCap className="size-3.5 shrink-0" />
+          <span className="truncate">{project.name} exam</span>
         </span>
       ))}
-      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map((session) => (
-        <span key={`${session.project}-${session.title}`} className="flex items-center gap-1.5 truncate text-xs text-muted">
-          <span className="size-1.5 shrink-0 rounded-full" style={{ background: projectById(session.project).color }} />
-          <span className="truncate">{session.title}</span>
-        </span>
-      ))}
+      {sessions.slice(0, Math.max(0, MAX_IN_CELL - exams.length)).map((session) => {
+        const color = projectById(session.project).color;
+        return (
+          <span
+            key={`${session.project}-${session.title}`}
+            className="truncate rounded border-l-2 px-1.5 py-0.5 text-xs"
+            style={{ background: tint(color, 22), borderColor: color }}
+          >
+            {session.title}
+          </span>
+        );
+      })}
       {hidden > 0 && <span className="text-xs text-faint">+{hidden} more</span>}
     </button>
   );
@@ -111,7 +124,7 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
   const relative = relativeDays(offset);
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line p-6">
+    <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line p-6">
       <div>
         <h2 className="text-base font-semibold">{shortDate(date)}</h2>
         <p className="text-muted">
@@ -121,14 +134,18 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
       </div>
 
       {exams.map((project) => (
-        <div key={project.id} className="flex items-center gap-2.5 rounded-lg border border-line-strong p-3">
-          <GraduationCap className="size-4" style={{ color: project.color }} />
-          <span className="font-medium">{project.name} exam</span>
+        <div
+          key={project.id}
+          className="flex items-center gap-2.5 rounded-lg p-3 font-semibold text-bg"
+          style={{ background: project.color }}
+        >
+          <GraduationCap className="size-4" />
+          {project.name} exam
         </div>
       ))}
 
       {sessions.length > 0 && (
-        <div className="flex flex-col overflow-hidden rounded-lg border border-line">
+        <div className="flex flex-col gap-2">
           {sessions.map((session) => {
             const project = projectById(session.project);
             return (
@@ -136,9 +153,9 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
                 type="button"
                 key={`${session.project}-${session.title}`}
                 onClick={() => onOpenLesson({ project: session.project, title: session.title })}
-                className="flex items-start gap-2.5 border-line p-3 text-left transition-colors not-first:border-t hover:bg-hover"
+                className="flex items-start gap-2.5 rounded-lg border-l-4 p-3 text-left transition hover:brightness-125"
+                style={{ background: tint(project.color, 22), borderColor: project.color }}
               >
-                <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: project.color }} />
                 <span className="flex-1">
                   {session.title}
                   <span className="block text-xs text-muted">

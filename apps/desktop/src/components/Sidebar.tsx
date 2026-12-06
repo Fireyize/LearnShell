@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
-import { CalendarDays, MessageSquare, Settings } from "lucide-react";
-import type { ReactNode } from "react";
+import { CalendarDays, ChevronRight, MessageSquare, Settings } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { CATEGORIES, PROJECTS } from "../data/sample";
 import type { View } from "../view";
 
@@ -10,8 +10,16 @@ interface SidebarProps {
 }
 
 export function Sidebar({ view, onNavigate }: SidebarProps) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggle = (category: string) =>
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(category)) next.add(category);
+      return next;
+    });
+
   return (
-    <nav className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line p-2">
+    <nav className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line p-2">
       <NavItem icon={CalendarDays} active={view.kind === "plan"} onClick={() => onNavigate({ kind: "plan" })}>
         Plan
       </NavItem>
@@ -24,8 +32,18 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
 
       {CATEGORIES.map((category) => (
         <div key={category} className="flex flex-col gap-0.5">
-          <div className="px-2.5 pt-5 pb-1 text-xs text-faint">{category}</div>
-          {PROJECTS.filter((project) => project.category === category).map((project) => (
+          <button
+            type="button"
+            onClick={() => toggle(category)}
+            className="flex items-center gap-1 px-2.5 pt-5 pb-1 text-left text-xs text-faint transition-colors hover:text-muted"
+          >
+            {category}
+            <ChevronRight
+              className={`size-3.5 transition-transform ${collapsed.has(category) ? "" : "rotate-90"}`}
+            />
+          </button>
+          {!collapsed.has(category) &&
+            PROJECTS.filter((project) => project.category === category).map((project) => (
             <NavItem
               key={project.id}
               icon={project.icon}
@@ -36,7 +54,7 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
             >
               {project.name}
             </NavItem>
-          ))}
+            ))}
         </div>
       ))}
     </nav>
@@ -63,7 +81,7 @@ function NavItem({ icon: Icon, iconColor, active, onClick, trailing, children }:
     >
       <Icon className="size-4 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
       <span className="flex-1 truncate">{children}</span>
-      {trailing && <span className="font-mono text-[11px] text-faint">{trailing}</span>}
+      {trailing && <span className="font-mono text-xs text-faint">{trailing}</span>}
     </button>
   );
 }

@@ -22,7 +22,7 @@ export function SettingsView() {
   }, []);
 
   return (
-    <div className="mx-auto max-w-[640px] px-8 py-8">
+    <div className="mx-auto max-w-2xl px-8 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
 
       <Section title="Agents">
@@ -43,7 +43,7 @@ export function SettingsView() {
         <Section key={prompt.name} title={`${prompt.name} prompt`} bare>
           <textarea
             defaultValue={prompt.text}
-            className="min-h-32 w-full resize-y rounded-lg border border-line bg-raised px-3.5 py-3 font-mono text-[13px] leading-relaxed outline-none focus:border-line-strong"
+            className="min-h-32 w-full resize-y rounded-lg border border-line bg-raised px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed outline-none focus:border-line-strong"
           />
         </Section>
       ))}
