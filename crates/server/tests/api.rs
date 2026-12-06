@@ -483,6 +483,169 @@ async fn import_brings_the_chats_along_with_their_times() {
     assert_eq!(general[0]["id"], "m3");
 }
 
+/// Two projects, `ml` and `la`, in one category.
+async fn two_projects(app: &Router) {
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let mut la = project(&json!("c1"));
+    la["id"] = json!("la");
+    la["name"] = json!("Linear Algebra");
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml, la]
+    });
+    let (status, _) = call(app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+fn idea(id: &str, title: &str, builds_on: &[&str]) -> Value {
+    json!({ "id": id, "title": title, "icon": "sparkle", "buildsOn": builds_on })
+}
+
+#[tokio::test]
+async fn a_graph_is_replaced_whole_and_keeps_what_is_known_about_its_ideas() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let (_, graphs) = call(&app, "GET", "/api/graphs", None, None).await;
+    assert_eq!(
+        graphs.as_array().unwrap().len(),
+        2,
+        "every project has a graph"
+    );
+    assert_eq!(graphs[0]["ideas"], json!([]));
+
+    let mut derivatives = idea("derivatives", "Derivatives", &[]);
+    derivatives["state"] = json!("solid");
+    let first = json!({
+        "current": "gd",
+        "ideas": [
+            derivatives,
+            idea("gradient", "Gradient", &["derivatives"]),
+            idea("gd", "Gradient descent", &["gradient", "derivatives"]),
+        ]
+    });
+    let (status, graph) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(first)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(graph["projectId"], "ml");
+    assert_eq!(
+        graph["ideas"][1]["state"], "new",
+        "a new idea starts as new"
+    );
+
+    // An id may be used again in another project.
+    let other = json!({ "ideas": [idea("gradient", "Gradient", &[])] });
+    let (status, _) = call(&app, "PUT", "/api/projects/la/graph", None, Some(other)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The tree is rebuilt: one idea goes, one is new, one is renamed, and the order changes.
+    let second = json!({
+        "current": null,
+        "ideas": [
+            idea("gradient", "The gradient", &["derivatives"]),
+            idea("derivatives", "Derivatives", &[]),
+            idea("lr", "Learning rate", &["gradient"]),
+        ]
+    });
+    let (status, _) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(second)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, graphs) = call(&app, "GET", "/api/graphs", None, None).await;
+    let ml = graphs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|graph| graph["projectId"] == "ml")
+        .unwrap();
+    assert_eq!(ml["current"], Value::Null);
+    let ids: Vec<&str> = ml["ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|idea| idea["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["gradient", "derivatives", "lr"]);
+    assert_eq!(ml["ideas"][0]["title"], "The gradient");
+    assert_eq!(ml["ideas"][0]["buildsOn"], json!(["derivatives"]));
+    assert_eq!(
+        ml["ideas"][1]["state"], "solid",
+        "an idea that stays keeps how well it's held"
+    );
+    let la = graphs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|graph| graph["projectId"] == "la")
+        .unwrap();
+    assert_eq!(
+        la["ideas"][0]["title"], "Gradient",
+        "the other project is untouched"
+    );
+
+    // Deleting the project takes its graph along.
+    let (status, _) = call(&app, "DELETE", "/api/projects/ml", None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, graphs) = call(&app, "GET", "/api/graphs", None, None).await;
+    assert_eq!(graphs.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_graph_the_app_could_not_show_is_refused() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let refused = [
+        json!({ "ideas": [idea("a", "A", &[]), idea("a", "Again", &[])] }),
+        json!({ "ideas": [idea("a", "A", &["b"])] }),
+        json!({ "ideas": [idea("a", "A", &["a"])] }),
+        json!({ "ideas": [idea("a", "A", &["c"]), idea("b", "B", &["a"]), idea("c", "C", &["b"])] }),
+        json!({ "ideas": [idea("a", "", &[])] }),
+        json!({ "current": "b", "ideas": [idea("a", "A", &[])] }),
+        json!({ "ideas": [{ "id": "a", "title": "A", "icon": "x", "state": "great" }] }),
+    ];
+    for graph in refused {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            "/api/projects/ml/graph",
+            None,
+            Some(graph.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{graph}");
+    }
+    let graph = json!({ "ideas": [idea("a", "A", &[])] });
+    let (status, _) = call(&app, "PUT", "/api/projects/nope/graph", None, Some(graph)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn import_brings_the_graphs_along() {
+    let (app, _dir) = server(None).await;
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml],
+        "graphs": [{
+            "projectId": "ml",
+            "current": "gd",
+            "ideas": [idea("gradient", "Gradient", &[]), idea("gd", "Gradient descent", &["gradient"])]
+        }]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, graphs) = call(&app, "GET", "/api/graphs", None, None).await;
+    assert_eq!(graphs[0]["current"], "gd");
+    assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
+
+    // A graph for a project that isn't there stops the whole import.
+    let library = json!({
+        "categories": [],
+        "projects": [],
+        "graphs": [{ "projectId": "elsewhere", "ideas": [] }]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 /// A server with a known pairing code, written the way a person might type it.
 async fn pairing_server() -> (Router, String, TempDir) {
     let dir = TempDir::new().unwrap();

@@ -234,29 +234,27 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category, project, chat and lesson on this computer to the connected server, then
-    /// removes them here. Returns how many projects moved.
+    /// Moves every category, project, idea graph, chat and lesson on this computer to the connected
+    /// server, then removes them here. Returns how many projects moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
         let categories = self.local(Method::GET, "/categories", None).await?;
         let projects = self.local_projects().await?;
-        let mut messages = self
-            .local_messages(&crate::chat::messages_path(None))
-            .await?;
+        let mut messages = self.local_list(&crate::chat::messages_path(None)).await?;
         let mut lessons = Vec::new();
         for project in &projects {
             let project = id(project)?;
             messages.extend(
-                self.local_messages(&crate::chat::messages_path(Some(project)))
+                self.local_list(&crate::chat::messages_path(Some(project)))
                     .await?,
             );
             lessons.extend(
-                self.local_messages(&crate::lesson::all_messages_path(project))
+                self.local_list(&crate::lesson::all_messages_path(project))
                     .await?,
             );
         }
-        // An older server would skip the chats without a word, or file the lessons in the chats,
-        // and they'd be lost here.
+        // An older server would skip the chats and graphs without a word, or file the lessons in
+        // the chats, and they'd be lost here.
         if !messages.is_empty() {
             self.remote(&server, Method::GET, "/messages", None).await?;
         }
@@ -266,8 +264,22 @@ impl Library {
             self.remote(&server, Method::GET, &path, None).await?;
         }
         messages.extend(lessons);
-        let library =
-            json!({ "categories": categories, "projects": projects, "messages": messages });
+        let graphs: Vec<Value> = self
+            .local_list("/graphs")
+            .await?
+            .into_iter()
+            .filter(|graph| {
+                graph["ideas"]
+                    .as_array()
+                    .is_some_and(|ideas| !ideas.is_empty())
+            })
+            .collect();
+        if !graphs.is_empty() {
+            self.remote(&server, Method::GET, "/graphs", None).await?;
+        }
+        let library = json!({
+            "categories": categories, "projects": projects, "graphs": graphs, "messages": messages
+        });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
 
@@ -294,15 +306,13 @@ impl Library {
     }
 
     async fn local_projects(&self) -> Result<Vec<Value>, String> {
-        match self.local(Method::GET, "/projects", None).await? {
-            Value::Array(projects) => Ok(projects),
-            _ => Err("the local data is damaged".into()),
-        }
+        self.local_list("/projects").await
     }
 
-    async fn local_messages(&self, path: &str) -> Result<Vec<Value>, String> {
+    /// A list from the data on this computer.
+    async fn local_list(&self, path: &str) -> Result<Vec<Value>, String> {
         match self.local(Method::GET, path, None).await? {
-            Value::Array(messages) => Ok(messages),
+            Value::Array(items) => Ok(items),
             _ => Err("the local data is damaged".into()),
         }
     }
@@ -495,6 +505,14 @@ mod tests {
             )
             .await
             .unwrap();
+        let graph = json!({ "current": "gd", "ideas": [
+            { "id": "gradient", "title": "Gradient", "icon": "compass", "state": "solid" },
+            { "id": "gd", "title": "Gradient descent", "icon": "mountain", "buildsOn": ["gradient"] }
+        ]});
+        library
+            .request("PUT", "/projects/ml/graph", Some(&graph))
+            .await
+            .unwrap();
 
         assert_eq!(
             library
@@ -531,6 +549,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(lesson[0]["text"], "Why minus?", "the lesson moved too");
+        let graphs = library.request("GET", "/graphs", None).await.unwrap();
+        assert_eq!(graphs[0]["current"], "gd", "the idea graph moved too");
+        assert_eq!(graphs[0]["ideas"][0]["state"], "solid");
+        assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
         let general = library.request("GET", "/messages", None).await.unwrap();
         assert_eq!(general[0]["text"], "Hi");
         assert_eq!(

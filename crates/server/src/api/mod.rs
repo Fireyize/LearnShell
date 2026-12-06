@@ -2,6 +2,7 @@
 
 mod categories;
 mod device;
+mod graphs;
 mod import;
 mod messages;
 mod projects;
@@ -16,6 +17,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new()
         .merge(categories::router())
         .merge(projects::router())
+        .merge(graphs::router())
         .merge(messages::router())
         .merge(import::router())
         .merge(device::router())
