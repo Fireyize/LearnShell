@@ -154,7 +154,14 @@ function ServerSection() {
           <Row label="Address" value={status.address} />
           <Row label="Status" value={status.problem ?? "connected"} />
           {status.localProjects > 0 && (
-            <Row label={`${projects(status.localProjects)} on this computer`}>
+            <Row
+              label={
+                <span>
+                  {projects(status.localProjects)} on this computer
+                  <span className="block text-xs text-faint">Moving deletes them here once the server has them.</span>
+                </span>
+              }
+            >
               <button
                 type="button"
                 disabled={busy || status.problem !== null}
@@ -185,7 +192,7 @@ function Section({ title, bare, children }: { title: string; bare?: boolean; chi
   );
 }
 
-function Row({ label, value, children }: { label: string; value?: string; children?: ReactNode }) {
+function Row({ label, value, children }: { label: ReactNode; value?: string; children?: ReactNode }) {
   return (
     <div className="flex items-center justify-between border-line px-3.5 py-3 not-first:border-t">
       <span>{label}</span>
