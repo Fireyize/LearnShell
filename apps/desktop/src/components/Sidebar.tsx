@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowLeft, CalendarDays, ChevronRight, MessageSquare, Settings } from "lucide-react";
+import { CalendarDays, ChevronRight, MessageSquare, Settings } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CATEGORIES, PROJECTS } from "../data/sample";
 import { usePanelWidth } from "../lib/usePanelWidth";
@@ -9,11 +9,9 @@ import { ResizeHandle } from "./ResizeHandle";
 interface SidebarProps {
   view: View;
   onNavigate: (view: View) => void;
-  canGoBack: boolean;
-  onBack: () => void;
 }
 
-export function Sidebar({ view, onNavigate, canGoBack, onBack }: SidebarProps) {
+export function Sidebar({ view, onNavigate }: SidebarProps) {
   const { width, startDrag } = usePanelWidth("sidebar", 270, 200, 420, "right");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const toggle = (category: string) =>
@@ -26,15 +24,6 @@ export function Sidebar({ view, onNavigate, canGoBack, onBack }: SidebarProps) {
   return (
     <div className="relative shrink-0 border-r border-line" style={{ width }}>
       <nav className="flex h-full flex-col gap-0.5 overflow-y-auto p-2">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={!canGoBack}
-          aria-label="Back"
-          className="mb-1 flex size-8 items-center justify-center rounded-md text-muted transition-colors enabled:hover:bg-hover enabled:hover:text-text disabled:text-line-strong"
-        >
-          <ArrowLeft className="size-4" />
-        </button>
         <NavItem icon={CalendarDays} active={view.kind === "plan"} onClick={() => onNavigate({ kind: "plan" })}>
           Plan
         </NavItem>
