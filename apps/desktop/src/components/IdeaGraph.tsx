@@ -7,9 +7,9 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { LucideIcon } from "lucide-react";
 import { useMemo } from "react";
 import type { Idea, IdeaState, Project } from "../data/sample";
+import { Icon, type IconName } from "../icons/Icon";
 
 const STATE_COLOR: Record<IdeaState, string> = {
   solid: "var(--solid)",
@@ -22,7 +22,7 @@ const STATE_LABEL: Record<IdeaState, string> = { solid: "Solid", fading: "Fading
 const LAYER_GAP = 120;
 const NODE_GAP = 160;
 
-type IdeaNodeData = { label: string; icon: LucideIcon; state: IdeaState; current: boolean };
+type IdeaNodeData = { label: string; icon: IconName; state: IdeaState; current: boolean };
 type IdeaNode = Node<IdeaNodeData, "idea">;
 
 interface IdeaGraphProps {
@@ -67,7 +67,6 @@ export function IdeaGraph({ project, onOpenIdea }: IdeaGraphProps) {
 
 function IdeaNodeView({ data }: NodeProps<IdeaNode>) {
   const color = STATE_COLOR[data.state];
-  const Icon = data.icon;
   return (
     <div className="flex w-28 cursor-pointer flex-col items-center gap-2">
       {/* Edges run from an idea's top to the bottom of the idea that builds on it. */}
@@ -80,7 +79,7 @@ function IdeaNodeView({ data }: NodeProps<IdeaNode>) {
           boxShadow: data.current ? "0 0 0 3px black, 0 0 0 4px var(--text)" : undefined,
         }}
       >
-        <Icon className="size-5" style={{ color: data.state === "new" ? "var(--muted)" : color }} />
+        <Icon name={data.icon} className="size-5" color={data.state === "new" ? "var(--muted)" : color} />
       </div>
       <span className={`text-center text-xs leading-tight ${data.current ? "text-text" : "text-muted"}`}>
         {data.label}

@@ -1,40 +1,5 @@
 // Sample data for the prototype. It stands in for the server database until syncing is built.
-import type { LucideIcon } from "lucide-react";
-import {
-  Axis3d,
-  Boxes,
-  Brain,
-  ChartColumn,
-  Clock,
-  Code,
-  Compass,
-  Cpu,
-  Database,
-  Dices,
-  GitMerge,
-  Gauge,
-  Grid3x3,
-  Key,
-  Layers,
-  Link,
-  Lock,
-  Mountain,
-  MoveUpRight,
-  Network,
-  Percent,
-  Repeat,
-  Scale,
-  Shuffle,
-  Sigma,
-  Sparkle,
-  SquareFunction,
-  Table,
-  Target,
-  Timer,
-  TrendingDown,
-  Undo2,
-  Workflow,
-} from "lucide-react";
+import type { IconName } from "../icons/Icon";
 
 /** How well an idea is held right now, judged from the learner's answers. */
 export type IdeaState = "solid" | "fading" | "new";
@@ -42,7 +7,7 @@ export type IdeaState = "solid" | "fading" | "new";
 export interface Idea {
   id: string;
   label: string;
-  icon: LucideIcon;
+  icon: IconName;
   state: IdeaState;
 }
 
@@ -67,7 +32,7 @@ export interface Project {
   id: string;
   name: string;
   category: string;
-  icon: LucideIcon;
+  icon: IconName;
   /** Marks the project in the calendar. */
   color: string;
   exam: Exam | null;
@@ -103,23 +68,23 @@ export const PROJECTS: Project[] = [
     id: "ml",
     name: "ML Engineering",
     category: "University",
-    icon: Brain,
+    icon: "brain",
     color: "#60a5fa",
     exam: { inDays: 8, professor: "Prof. Keller", place: "Hall A", format: "Written, 90 min, open questions", allowed: "One handwritten A4 sheet" },
     goal: "Pass the exam",
     current: "gd",
     ideas: [
-      { id: "derivatives", label: "Derivatives", icon: SquareFunction, state: "solid" },
-      { id: "vectors", label: "Vectors", icon: MoveUpRight, state: "solid" },
-      { id: "loss", label: "Loss functions", icon: TrendingDown, state: "solid" },
-      { id: "chain", label: "Chain rule", icon: Link, state: "fading" },
-      { id: "gradient", label: "Gradient", icon: Compass, state: "fading" },
-      { id: "compgraph", label: "Computation graphs", icon: Network, state: "new" },
-      { id: "gd", label: "Gradient descent", icon: Mountain, state: "new" },
-      { id: "lr", label: "Learning rate", icon: Gauge, state: "new" },
-      { id: "sgd", label: "Stochastic gradient descent", icon: Shuffle, state: "new" },
-      { id: "backprop", label: "Backpropagation", icon: Undo2, state: "new" },
-      { id: "training", label: "Training neural networks", icon: Brain, state: "new" },
+      { id: "derivatives", label: "Derivatives", icon: "function", state: "solid" },
+      { id: "vectors", label: "Vectors", icon: "vector", state: "solid" },
+      { id: "loss", label: "Loss functions", icon: "loss", state: "solid" },
+      { id: "chain", label: "Chain rule", icon: "chain", state: "fading" },
+      { id: "gradient", label: "Gradient", icon: "compass", state: "fading" },
+      { id: "compgraph", label: "Computation graphs", icon: "network", state: "new" },
+      { id: "gd", label: "Gradient descent", icon: "mountain", state: "new" },
+      { id: "lr", label: "Learning rate", icon: "gauge", state: "new" },
+      { id: "sgd", label: "Stochastic gradient descent", icon: "shuffle", state: "new" },
+      { id: "backprop", label: "Backpropagation", icon: "rewind", state: "new" },
+      { id: "training", label: "Training neural networks", icon: "robot", state: "new" },
     ],
     edges: [
       ["derivatives", "gradient"],
@@ -146,17 +111,17 @@ export const PROJECTS: Project[] = [
     id: "la",
     name: "Linear Algebra",
     category: "University",
-    icon: Sigma,
+    icon: "sigma",
     color: "#a78bfa",
     exam: { inDays: 10, professor: "Dr. Novak", place: "Room 2.104", format: "Written, 120 min, calculations and proofs", allowed: "Nothing" },
     goal: "Pass the exam",
     current: "det",
     ideas: [
-      { id: "vectors", label: "Vectors", icon: MoveUpRight, state: "solid" },
-      { id: "matmul", label: "Matrix multiplication", icon: Grid3x3, state: "solid" },
-      { id: "linmaps", label: "Linear maps", icon: Axis3d, state: "fading" },
-      { id: "det", label: "Determinants", icon: Scale, state: "fading" },
-      { id: "eigen", label: "Eigenvalues", icon: Sparkle, state: "new" },
+      { id: "vectors", label: "Vectors", icon: "vector", state: "solid" },
+      { id: "matmul", label: "Matrix multiplication", icon: "grid", state: "solid" },
+      { id: "linmaps", label: "Linear maps", icon: "axes", state: "fading" },
+      { id: "det", label: "Determinants", icon: "scale", state: "fading" },
+      { id: "eigen", label: "Eigenvalues", icon: "sparkle", state: "new" },
     ],
     edges: [
       ["vectors", "linmaps"],
@@ -170,16 +135,16 @@ export const PROJECTS: Project[] = [
     id: "st",
     name: "Statistics",
     category: "University",
-    icon: ChartColumn,
+    icon: "chart",
     color: "#f472b6",
     exam: { inDays: 12, professor: "Prof. Lindqvist", place: "Hall C", format: "Multiple choice, 60 min", allowed: "Calculator" },
     goal: "Pass the exam",
     current: "pvalues",
     ideas: [
-      { id: "rv", label: "Random variables", icon: Dices, state: "solid" },
-      { id: "sampling", label: "Sampling distributions", icon: Layers, state: "new" },
-      { id: "pvalues", label: "p-values", icon: Percent, state: "fading" },
-      { id: "tests", label: "Hypothesis tests", icon: Target, state: "new" },
+      { id: "rv", label: "Random variables", icon: "dice", state: "solid" },
+      { id: "sampling", label: "Sampling distributions", icon: "layers", state: "new" },
+      { id: "pvalues", label: "p-values", icon: "percent", state: "fading" },
+      { id: "tests", label: "Hypothesis tests", icon: "target", state: "new" },
     ],
     edges: [
       ["rv", "sampling"],
@@ -192,16 +157,16 @@ export const PROJECTS: Project[] = [
     id: "db",
     name: "Databases",
     category: "University",
-    icon: Database,
+    icon: "database",
     color: "#22d3ee",
     exam: { inDays: 16, professor: "Dr. Brandt", place: "Online", format: "Written, 90 min, SQL and design tasks", allowed: "Open book" },
     goal: "Pass the exam",
     current: null,
     ideas: [
-      { id: "relational", label: "Relational model", icon: Table, state: "solid" },
-      { id: "joins", label: "Joins", icon: GitMerge, state: "new" },
-      { id: "indexes", label: "Indexes", icon: Key, state: "new" },
-      { id: "queryopt", label: "Query optimisation", icon: Gauge, state: "new" },
+      { id: "relational", label: "Relational model", icon: "table", state: "solid" },
+      { id: "joins", label: "Joins", icon: "merge", state: "new" },
+      { id: "indexes", label: "Indexes", icon: "key", state: "new" },
+      { id: "queryopt", label: "Query optimisation", icon: "rocket", state: "new" },
     ],
     edges: [
       ["relational", "joins"],
@@ -214,15 +179,15 @@ export const PROJECTS: Project[] = [
     id: "os",
     name: "Operating Systems",
     category: "University",
-    icon: Cpu,
+    icon: "cpu",
     color: "#fb7185",
     exam: { inDays: 22, professor: "Prof. Osei", place: "Room 1.012", format: "Oral, 20 min", allowed: "Nothing" },
     goal: "Pass the exam",
     current: null,
     ideas: [
-      { id: "processes", label: "Processes and threads", icon: Boxes, state: "new" },
-      { id: "ctx", label: "Context switches", icon: Repeat, state: "new" },
-      { id: "sched", label: "Scheduling", icon: Timer, state: "new" },
+      { id: "processes", label: "Processes and threads", icon: "boxes", state: "new" },
+      { id: "ctx", label: "Context switches", icon: "repeat", state: "new" },
+      { id: "sched", label: "Scheduling", icon: "timer", state: "new" },
     ],
     edges: [
       ["processes", "ctx"],
@@ -235,16 +200,16 @@ export const PROJECTS: Project[] = [
     id: "rs",
     name: "Rust",
     category: "Programming",
-    icon: Code,
+    icon: "code",
     color: "#94a3b8",
     exam: null,
     goal: "Build the LearnShell server",
     current: "borrowing",
     ideas: [
-      { id: "ownership", label: "Ownership", icon: Lock, state: "solid" },
-      { id: "borrowing", label: "Borrowing", icon: Link, state: "fading" },
-      { id: "lifetimes", label: "Lifetimes", icon: Clock, state: "new" },
-      { id: "async", label: "Async", icon: Workflow, state: "new" },
+      { id: "ownership", label: "Ownership", icon: "lock", state: "solid" },
+      { id: "borrowing", label: "Borrowing", icon: "handshake", state: "fading" },
+      { id: "lifetimes", label: "Lifetimes", icon: "hourglass", state: "new" },
+      { id: "async", label: "Async", icon: "bolt", state: "new" },
     ],
     edges: [
       ["ownership", "borrowing"],

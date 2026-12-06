@@ -1,7 +1,7 @@
-import type { LucideIcon } from "lucide-react";
-import { CalendarDays, ChevronRight, MessageSquare, Settings } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { CATEGORIES, PROJECTS } from "../data/sample";
+import { Icon, type IconName } from "../icons/Icon";
 import { usePanelWidth } from "../lib/usePanelWidth";
 import type { View } from "../view";
 import { ResizeHandle } from "./ResizeHandle";
@@ -24,13 +24,13 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
   return (
     <div className="relative shrink-0 border-r border-line" style={{ width }}>
       <nav className="flex h-full flex-col gap-0.5 overflow-y-auto p-2">
-        <NavItem icon={CalendarDays} active={view.kind === "plan"} onClick={() => onNavigate({ kind: "plan" })}>
+        <NavItem icon="calendar" active={view.kind === "plan"} onClick={() => onNavigate({ kind: "plan" })}>
           Plan
         </NavItem>
-        <NavItem icon={MessageSquare} active={view.kind === "chat"} onClick={() => onNavigate({ kind: "chat" })}>
+        <NavItem icon="chat" active={view.kind === "chat"} onClick={() => onNavigate({ kind: "chat" })}>
           Chat
         </NavItem>
-        <NavItem icon={Settings} active={view.kind === "settings"} onClick={() => onNavigate({ kind: "settings" })}>
+        <NavItem icon="gear" active={view.kind === "settings"} onClick={() => onNavigate({ kind: "settings" })}>
           Settings
         </NavItem>
 
@@ -77,7 +77,7 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
 }
 
 interface NavItemProps {
-  icon: LucideIcon;
+  icon: IconName;
   iconColor?: string;
   active: boolean;
   onClick: () => void;
@@ -85,7 +85,7 @@ interface NavItemProps {
   children: ReactNode;
 }
 
-function NavItem({ icon: Icon, iconColor, active, onClick, trailing, children }: NavItemProps) {
+function NavItem({ icon, iconColor, active, onClick, trailing, children }: NavItemProps) {
   return (
     <button
       type="button"
@@ -94,7 +94,7 @@ function NavItem({ icon: Icon, iconColor, active, onClick, trailing, children }:
         active ? "bg-hover text-text" : "text-muted hover:bg-hover hover:text-text"
       }`}
     >
-      <Icon className="size-4 shrink-0" style={iconColor ? { color: iconColor } : undefined} />
+      <Icon name={icon} className="size-4 shrink-0" color={iconColor} />
       <span className="flex-1 truncate">{children}</span>
       {trailing && <span className="font-mono text-xs text-faint">{trailing}</span>}
     </button>

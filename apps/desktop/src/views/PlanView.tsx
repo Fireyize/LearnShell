@@ -1,5 +1,5 @@
-import { GraduationCap } from "lucide-react";
 import { useState } from "react";
+import { Icon } from "../icons/Icon";
 import { PROJECTS, SESSIONS, projectById, type Project, type Session } from "../data/sample";
 import { addDays, mondayOf, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import type { OpenLesson } from "../view";
@@ -89,7 +89,7 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
           className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-bg"
           style={{ background: project.color }}
         >
-          <GraduationCap className="size-4 shrink-0" />
+          <Icon name="cap" className="size-4 shrink-0" />
           <span className="truncate">{project.name} exam</span>
         </span>
       ))}
@@ -165,7 +165,7 @@ function ExamCard({ project }: { project: Project }) {
   return (
     <div className="overflow-hidden rounded-lg" style={{ background: tint(project.color, 22) }}>
       <div className="flex items-center gap-2 px-3 py-2.5 font-semibold text-bg" style={{ background: project.color }}>
-        <GraduationCap className="size-4" />
+        <Icon name="cap" className="size-4" />
         {project.name} exam
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 p-3 text-xs">

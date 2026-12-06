@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { ICON_STYLES, setIconStyle, useIconStyle } from "../icons/style";
 import { AGENT_NAMES, appVersion, detectAgents, type AgentStatus } from "../lib/commands";
 
 const PROMPTS = [
@@ -15,6 +16,7 @@ const PROMPTS = [
 export function SettingsView() {
   const [agents, setAgents] = useState<AgentStatus[] | null>(null);
   const [version, setVersion] = useState<string | null>(null);
+  const iconStyle = useIconStyle();
 
   useEffect(() => {
     detectAgents().then(setAgents, () => setAgents([]));
@@ -24,6 +26,24 @@ export function SettingsView() {
   return (
     <div className="mx-auto max-w-2xl px-8 py-8">
       <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+
+      {/* Experiment: compare icon sets, then keep one and remove this switch. */}
+      <Section title="Icons (experiment)">
+        <div className="flex gap-1 p-1.5">
+          {ICON_STYLES.map((style) => (
+            <button
+              key={style.id}
+              type="button"
+              onClick={() => setIconStyle(style.id)}
+              className={`flex-1 rounded-md px-3 py-1.5 transition-colors ${
+                iconStyle === style.id ? "bg-hover text-text" : "text-muted hover:text-text"
+              }`}
+            >
+              {style.label}
+            </button>
+          ))}
+        </div>
+      </Section>
 
       <Section title="Agents">
         {agents === null ? (
