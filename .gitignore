@@ -20,6 +20,8 @@ TODO.md
 *.sqlite-shm
 *.sqlite-wal
 *.db
+*.db-shm
+*.db-wal
 *.log
 /data/
 
