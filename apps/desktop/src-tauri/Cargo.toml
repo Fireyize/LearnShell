@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lib]
 # A distinct lib name avoids a Windows clash with the binary (rust-lang/cargo#8519).

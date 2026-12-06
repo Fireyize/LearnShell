@@ -1,6 +1,7 @@
 {
   "name": "learnshell",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "packageManager": "pnpm@10.33.0",
   "engines": {
     "node": ">=22"
