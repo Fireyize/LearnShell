@@ -58,13 +58,15 @@ export function App() {
         event.preventDefault();
         setPaletteOpen((open) => !open);
       } else if (event.key === "Escape" && (paletteOpen || lesson)) {
-        // Escape leaves the top layer only: the palette first, then the lesson.
+        // Escape leaves the top layer only: the palette first, then the lesson, then an open source.
         back();
+      } else if (event.key === "Escape" && view.kind === "project" && view.source && !typing(event.target)) {
+        navigate({ kind: "project", id: view.id });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [paletteOpen, lesson, back]);
+  }, [paletteOpen, lesson, back, view, navigate]);
 
   // Fade the screen in whenever it comes into view, including on back and forward and when a lesson closes.
   // Opening or closing a source only swaps the middle of the project page, so that doesn't fade.
@@ -104,4 +106,9 @@ export function App() {
       )}
     </div>
   );
+}
+
+/** Whether a key goes into a text box. */
+function typing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]") !== null;
 }

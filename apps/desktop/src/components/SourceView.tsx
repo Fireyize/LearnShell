@@ -40,6 +40,16 @@ export function SourceView({ project, id, find, onClose, onDeleted }: SourceView
 
   useFindMarks(body, source?.text, find);
 
+  // While Delete asks to confirm, Escape doesn't leave the source.
+  useEffect(() => {
+    if (!confirming) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [confirming]);
+
   const remove = async () => {
     const failed = await removeSource(project, id);
     if (failed) {

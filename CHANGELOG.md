@@ -29,6 +29,8 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - Attached images show as small pictures in the chats, both while they wait above the text box and on the sent message. Other files keep their name.
 - Click an attached image in a chat to see it large on black, fitted to the window. Click anywhere or press Escape to close it.
 - When the server is too old to give the project chat its knowledge base or idea graph, or a lesson its idea's material, the answer says so and asks to update the server, instead of the agent quietly working without it.
+- The idea graph's lines are calmer and clearer: thin curves with a small arrow pointing at the idea that builds on it. A line never runs behind another idea or its label, and lines meeting one idea sit side by side instead of overlapping. Hovering an idea lights up its lines and the ideas they connect, and dims the rest.
+- Press Escape to leave an open source and go back to the graph.
 
 ## [0.1.0] - 2026-12-06
 
