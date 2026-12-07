@@ -5,12 +5,13 @@
 
 pub mod attachments;
 mod reply;
+pub mod usage;
 
 use std::{path::Path, process::Command};
 
 use serde::{Deserialize, Serialize};
 
-pub use reply::{Model, Turn, models, reply};
+pub use reply::{Model, Reply, Turn, models, reply};
 
 /// A coding agent LearnShell can teach with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

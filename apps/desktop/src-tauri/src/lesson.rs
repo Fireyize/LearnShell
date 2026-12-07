@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    chat::{self, Folders},
+    chat::{self, Folders, Sent},
     library::Library,
 };
 
@@ -54,7 +54,7 @@ pub async fn send(
     folders: &Folders,
     request: Request,
     on_text: impl FnMut(&str),
-) -> Result<Value, String> {
+) -> Result<Sent, String> {
     let earlier = library
         .request(
             "GET",
@@ -65,7 +65,7 @@ pub async fn send(
     let mut earlier = earlier.as_array().map_or(&[][..], Vec::as_slice);
     let text = match (&request.text, earlier.split_last()) {
         (Some(text), _) => {
-            save(library, &request, "you", text).await?;
+            save(library, &request, text).await?;
             text.as_str()
         }
         (None, None) => START,
@@ -79,7 +79,7 @@ pub async fn send(
     let folder = chat::chat_folder(&folders.chats, Some(&request.project));
     let prompt = chat::prompt(earlier, text, chat::files_note(&folder, &[]).as_deref());
     let instructions = instructions(library, &request).await?;
-    let answer = learnshell_agents::reply(
+    let reply = learnshell_agents::reply(
         &Turn {
             agent: request.agent,
             model: &request.model,
@@ -91,22 +91,20 @@ pub async fn send(
         on_text,
     )
     .await?;
-    save(library, &request, "agent", &answer).await
+    let answer = json!({
+        "projectId": request.project,
+        "lesson": request.lesson,
+        "agent": request.agent,
+        "model": request.model,
+    });
+    Sent::save(library, "/lessons/messages", answer, reply).await
 }
 
-async fn save(
-    library: &Library,
-    request: &Request,
-    author: &str,
-    text: &str,
-) -> Result<Value, String> {
-    let mut message = json!({
-        "projectId": request.project, "lesson": request.lesson, "author": author, "text": text
+/// Saves the learner's message in the lesson.
+async fn save(library: &Library, request: &Request, text: &str) -> Result<Value, String> {
+    let message = json!({
+        "projectId": request.project, "lesson": request.lesson, "author": "you", "text": text
     });
-    if author == "agent" {
-        message["agent"] = json!(request.agent);
-        message["model"] = json!(request.model);
-    }
     library
         .request("POST", "/lessons/messages", Some(&message))
         .await
@@ -253,7 +251,7 @@ mod tests {
             let opening = send(&library, &folders, request(None), |_| {})
                 .await
                 .unwrap();
-            let text = opening["text"].as_str().unwrap();
+            let text = opening.message["text"].as_str().unwrap();
             assert!(
                 text.contains("<question kind=\"") && text.trim_end().ends_with("</question>"),
                 "{agent:?} ended with a question: {text}"
@@ -272,7 +270,7 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_ne!(reply["text"].as_str().unwrap(), "");
+            assert_ne!(reply.message["text"].as_str().unwrap(), "");
             let saved = library
                 .request("GET", &messages_path("ml", lesson), None)
                 .await

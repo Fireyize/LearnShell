@@ -59,6 +59,8 @@ pub struct Status {
     address: Option<String>,
     /// Why the connected server can't be used right now.
     problem: Option<String>,
+    /// The connected server's version, like `0.1.0`.
+    version: Option<String>,
     /// How many projects are still on this computer, ready to move to the server.
     local_projects: usize,
 }
@@ -125,14 +127,33 @@ impl Library {
                 .err(),
             None => None,
         };
+        let version = match &server {
+            Some(server) if problem.is_none() => self.version_of(&server.address).await,
+            _ => None,
+        };
         Ok(Status {
             connected: server.is_some(),
+            version,
             address: server
                 .map(|server| server.address)
                 .or_else(|| saved_address(&self.server_file)),
             problem,
             local_projects,
         })
+    }
+
+    /// The version a server reports on its open `/health` route.
+    async fn version_of(&self, address: &str) -> Option<String> {
+        let health: Value = self
+            .http
+            .get(format!("{address}/health"))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        health["version"].as_str().map(str::to_owned)
     }
 
     /// Pairs with the LearnShell server at `address` using the pairing code from its log (or its
@@ -240,14 +261,13 @@ impl Library {
         let server = self.server().ok_or("connect a server first")?;
         let categories = self.local(Method::GET, "/categories", None).await?;
         let projects = self.local_projects().await?;
-        let mut messages = self.local_list(&crate::chat::messages_path(None)).await?;
+        let (mut chats, mut messages) = self.local_chats(None).await?;
         let mut lessons = Vec::new();
         for project in &projects {
             let project = id(project)?;
-            messages.extend(
-                self.local_list(&crate::chat::messages_path(Some(project)))
-                    .await?,
-            );
+            let (more_chats, more_messages) = self.local_chats(Some(project)).await?;
+            chats.extend(more_chats);
+            messages.extend(more_messages);
             lessons.extend(
                 self.local_list(&crate::lesson::all_messages_path(project))
                     .await?,
@@ -255,8 +275,8 @@ impl Library {
         }
         // An older server would skip the chats and graphs without a word, or file the lessons in
         // the chats, and they'd be lost here.
-        if !messages.is_empty() {
-            self.remote(&server, Method::GET, "/messages", None).await?;
+        if !chats.is_empty() {
+            self.remote(&server, Method::GET, "/chats", None).await?;
         }
         if let Some(lesson) = lessons.first() {
             let project = lesson["projectId"].as_str().unwrap_or_default();
@@ -278,7 +298,8 @@ impl Library {
             self.remote(&server, Method::GET, "/graphs", None).await?;
         }
         let library = json!({
-            "categories": categories, "projects": projects, "graphs": graphs, "messages": messages
+            "categories": categories, "projects": projects, "graphs": graphs, "chats": chats,
+            "messages": messages
         });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
@@ -303,6 +324,17 @@ impl Library {
 
     fn server(&self) -> Option<Server> {
         self.server.read().expect("server lock").clone()
+    }
+
+    /// A project's chats on this computer, or the general chat's, with all their messages.
+    async fn local_chats(&self, project: Option<&str>) -> Result<(Vec<Value>, Vec<Value>), String> {
+        let chats = self.local_list(&crate::chat::chats_path(project)).await?;
+        let mut messages = Vec::new();
+        for chat in &chats {
+            let path = crate::chat::messages_path(project, Some(id(chat)?));
+            messages.extend(self.local_list(&path).await?);
+        }
+        Ok((chats, messages))
     }
 
     async fn local_projects(&self) -> Result<Vec<Value>, String> {
@@ -474,17 +506,13 @@ mod tests {
         })
     }
 
-    #[tokio::test]
-    async fn local_data_moves_to_the_server_in_one_step() {
-        let (address, code, _server_dir) = home_server().await;
-        let app_dir = TempDir::new().unwrap();
-        let library = Library::open(app_dir.path()).await.unwrap();
-        assert!(library.seed_local(&library_data()).await.unwrap());
-        assert!(
-            !library.seed_local(&library_data()).await.unwrap(),
-            "seeds only once"
-        );
-        for (project, text) in [(Value::Null, "Hi"), (json!("ml"), "What is a gradient?")] {
+    /// Two chats in the project, the general chat, a lesson and an idea graph, all on this computer.
+    async fn fill(library: &Library) {
+        for (project, text) in [
+            (Value::Null, "Hi"),
+            (json!("ml"), "An earlier chat"),
+            (json!("ml"), "What is a gradient?"),
+        ] {
             library
                 .request(
                     "POST",
@@ -493,6 +521,13 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            if text == "An earlier chat" {
+                let fresh = json!({ "projectId": "ml" });
+                library
+                    .request("POST", "/chats", Some(&fresh))
+                    .await
+                    .unwrap();
+            }
         }
         library
             .request(
@@ -513,6 +548,19 @@ mod tests {
             .request("PUT", "/projects/ml/graph", Some(&graph))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_data_moves_to_the_server_in_one_step() {
+        let (address, code, _server_dir) = home_server().await;
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        assert!(library.seed_local(&library_data()).await.unwrap());
+        assert!(
+            !library.seed_local(&library_data()).await.unwrap(),
+            "seeds only once"
+        );
+        fill(&library).await;
 
         assert_eq!(
             library
@@ -534,7 +582,9 @@ mod tests {
             1,
             "an empty server gets this computer's projects right away"
         );
-        assert_eq!(library.status().await.unwrap().local_projects, 0);
+        let status = library.status().await.unwrap();
+        assert_eq!(status.local_projects, 0);
+        assert_eq!(status.version.as_deref(), Some(learnshell_core::VERSION));
         let projects = library.request("GET", "/projects", None).await.unwrap();
         assert_eq!(projects[0]["id"], "ml");
         assert_eq!(projects[0]["name"], "ML Engineering");
@@ -544,6 +594,14 @@ mod tests {
             .unwrap();
         assert_eq!(chat[0]["text"], "What is a gradient?");
         assert_eq!(chat.as_array().unwrap().len(), 1);
+        let chats = library
+            .request("GET", "/chats?project=ml", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            chats[1]["title"], "An earlier chat",
+            "earlier chats moved too"
+        );
         let lesson = library
             .request("GET", "/lessons/messages?project=ml&lesson=Gradient", None)
             .await

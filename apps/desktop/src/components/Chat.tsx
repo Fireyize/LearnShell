@@ -1,10 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Icon } from "../icons/Icon";
 import { setAgentChoice, useAgentChoice, type AgentChoice, type AgentOption } from "../lib/agentChoice";
 import { useChat } from "../lib/chats";
-import { AGENT_NAMES, checkAttachments, pasteAttachment, type Attachment } from "../lib/commands";
+import {
+  AGENT_NAMES,
+  chatList,
+  checkAttachments,
+  pasteAttachment,
+  type AgentId,
+  type Attachment,
+  type ChatMessage,
+  type ChatSummary,
+} from "../lib/commands";
 import { useFileDrop } from "../lib/useFileDrop";
+import { useWeek } from "../lib/usage";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -19,15 +30,29 @@ const STICK_PX = 80;
 
 /** A conversation with an agent: the messages, then a box to write in. */
 export function Chat({ project, placeholder, compact = false }: ChatProps) {
-  const { messages, reply, error, send } = useChat(project);
+  const { messages, reply, error, chat, send, open, start } = useChat(project);
   const { options, choice } = useAgentChoice();
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   /** Why files the learner just added can't be attached. */
   const [problems, setProblems] = useState<string[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const busy = reply !== null;
+
+  // Ctrl+N starts a new chat and Ctrl+H shows the earlier ones, while working in this chat.
+  const onChatKey = (event: React.KeyboardEvent) => {
+    if (!(event.ctrlKey || event.metaKey) || busy) return;
+    const key = event.key.toLowerCase();
+    if (key === "n") {
+      event.preventDefault();
+      void start();
+    } else if (key === "h") {
+      event.preventDefault();
+      setHistoryOpen((value) => !value);
+    }
+  };
 
   const attach = async (paths: string[]) => {
     try {
@@ -65,11 +90,14 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
     setFiles([]);
     setProblems([]);
   }, [project]);
+  useEffect(() => {
+    stick.current = true;
+  }, [chat]);
 
   const width = compact ? "px-4" : "mx-auto w-full max-w-3xl px-8";
 
   return (
-    <div data-drop="chat" className="relative flex h-full flex-col">
+    <div data-drop="chat" onKeyDown={onChatKey} className="relative flex h-full flex-col">
       <div
         ref={scroller}
         onScroll={(event) => {
@@ -137,11 +165,34 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
           />
           <div className="flex items-center justify-between gap-3 px-4 pb-3 text-xs text-faint">
             <AgentPicker options={options} choice={choice} />
-            {!compact && (
-              <span className="shrink-0">
-                <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
-              </span>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {!compact && (
+                <span className="mr-3">
+                  <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
+                </span>
+              )}
+              <Usage messages={messages} agent={choice?.agent} />
+              <History
+                project={project}
+                shown={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
+                open={historyOpen}
+                setOpen={setHistoryOpen}
+                disabled={busy}
+                onPick={(id) => {
+                  setHistoryOpen(false);
+                  open(id);
+                }}
+              />
+              <button
+                onClick={() => void start()}
+                disabled={busy || messages?.length === 0}
+                title="New chat (Ctrl+N). This one stays in the earlier chats."
+                aria-label="New chat"
+                className="rounded p-1 transition-colors hover:text-text disabled:opacity-40 disabled:hover:text-faint"
+              >
+                <Icon name="compose" className="size-4" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -196,6 +247,122 @@ function Answer({ text }: { text: string }) {
       <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
     </div>
   );
+}
+
+/** Rounds a token count to something quick to read: 950, 12.4k, 1.2M. */
+function tokenCount(tokens: number): string {
+  if (tokens < 1000) return String(tokens);
+  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k`;
+  return `${(tokens / 1_000_000).toFixed(1)}M`;
+}
+
+/**
+ * How big this chat has grown, from the agent's last answer, and how much of the week's limit the
+ * agent has used. Every message sends the whole chat along, so a big chat costs that much each time.
+ */
+function Usage({ messages, agent }: { messages: ChatMessage[] | null; agent: AgentId | undefined }) {
+  const week = useWeek(agent);
+  const tokens = messages?.findLast((message) => message.tokens != null)?.tokens ?? null;
+  if (tokens === null && !week) return null;
+  const resets = week?.resetsAt
+    ? new Date(week.resetsAt * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })
+    : null;
+  const title = [
+    tokens !== null &&
+      `Each message in this chat sends about ${tokens.toLocaleString()} tokens. A new chat starts small again.`,
+    week &&
+      agent &&
+      `${Math.round(week.percent)}% of this week's ${AGENT_NAMES[agent]} limit used${resets ? `; it starts over ${resets}` : ""}.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <span title={title} className="mr-1 cursor-default tabular-nums">
+      {tokens !== null && tokenCount(tokens)}
+      {tokens !== null && week && " · "}
+      {week && `week ${Math.round(week.percent)}%`}
+    </span>
+  );
+}
+
+/** The earlier chats, to go back to one. */
+function History({
+  project,
+  shown,
+  open,
+  setOpen,
+  disabled,
+  onPick,
+}: {
+  project: string | null;
+  /** The chat on screen. */
+  shown: string | null;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  disabled: boolean;
+  onPick: (id: string) => void;
+}) {
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    chatList(project).then(setChats, (reason) => setError(String(reason)));
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, project, setOpen]);
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        disabled={disabled}
+        title="Earlier chats (Ctrl+H)"
+        aria-label="Earlier chats"
+        className="rounded p-1 transition-colors hover:text-text disabled:opacity-40 disabled:hover:text-faint"
+      >
+        <Icon name="history" className="size-4" />
+      </button>
+      {open && (
+        <div className="absolute right-0 bottom-full z-10 mb-2 max-h-80 w-72 animate-pop overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-sm text-text shadow-2xl shadow-black">
+          {error && <p className="px-2.5 py-1.5 text-muted">{error}</p>}
+          {chats?.length === 0 && <p className="px-2.5 py-1.5 text-muted">No chats yet.</p>}
+          {chats?.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => onPick(item.id)}
+              className={`flex w-full items-baseline gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-hover ${
+                item.id === shown ? "bg-hover" : "text-muted"
+              }`}
+            >
+              <span className="min-w-0 flex-1 truncate">{item.title || "Files"}</span>
+              <span className="shrink-0 text-xs text-faint">{when(item.updatedAt)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A time as "14:02" today, otherwise "5 Dec". */
+function when(iso: string): string {
+  const date = new Date(iso);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
 /** The agent and model under the chat box; clicking it lists the others to pick from. */

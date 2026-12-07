@@ -820,3 +820,137 @@ async fn a_browser_at_the_address_gets_the_connect_page() {
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     assert!(String::from_utf8_lossy(&bytes).contains("pairing code"));
 }
+
+#[tokio::test]
+async fn a_new_chat_keeps_the_old_ones_to_go_back_to() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let say = |chat: Value, text: &str| json!({ "projectId": "ml", "chatId": chat, "author": "you", "text": text });
+    let (_, first) = call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(say(Value::Null, "Gradients?")),
+    )
+    .await;
+    let (_, answer) = call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(json!({ "projectId": "ml", "author": "agent", "text": "Slopes.", "tokens": 12_400 })),
+    )
+    .await;
+    assert_eq!(
+        answer["chatId"], first["chatId"],
+        "a message goes to the chat in use"
+    );
+    assert_eq!(answer["tokens"], 12_400);
+
+    let (status, fresh) = call(
+        &app,
+        "POST",
+        "/api/chats",
+        None,
+        Some(json!({ "projectId": "ml" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, again) = call(
+        &app,
+        "POST",
+        "/api/chats",
+        None,
+        Some(json!({ "projectId": "ml" })),
+    )
+    .await;
+    assert_eq!(again["id"], fresh["id"], "an empty chat in use is reused");
+    let (_, shown) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
+    assert_eq!(shown, json!([]), "the new chat is the one in use");
+    let (_, chats) = call(&app, "GET", "/api/chats?project=ml", None, None).await;
+    assert_eq!(
+        chats.as_array().unwrap().len(),
+        1,
+        "an empty chat isn't listed"
+    );
+    assert_eq!(chats[0]["title"], "Gradients?");
+
+    call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(say(Value::Null, "Matrices?")),
+    )
+    .await;
+    let (_, chats) = call(&app, "GET", "/api/chats?project=ml", None, None).await;
+    let titles: Vec<&str> = chats
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Matrices?", "Gradients?"], "last written in first");
+
+    // Going back to the first chat and writing there makes it the one in use again.
+    let old = &first["chatId"];
+    let uri = format!("/api/messages?project=ml&chat={}", old.as_str().unwrap());
+    let (_, earlier) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(earlier.as_array().unwrap().len(), 2);
+    call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(say(old.clone(), "And steepest?")),
+    )
+    .await;
+    let (_, shown) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
+    assert_eq!(shown[2]["text"], "And steepest?");
+    let (_, general) = call(&app, "GET", "/api/chats", None, None).await;
+    assert_eq!(general, json!([]), "the general chat has its own chats");
+
+    let mut wrong = say(old.clone(), "Hi");
+    wrong["projectId"] = json!("la");
+    let (status, _) = call(&app, "POST", "/api/messages", None, Some(wrong)).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a chat belongs to one project"
+    );
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/messages",
+        None,
+        Some(json!({ "author": "agent", "text": "Hi", "tokens": -1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn import_keeps_each_chat_apart() {
+    let (app, _dir) = server(None).await;
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let chat = |id: &str, at: &str| json!({ "id": id, "projectId": "ml", "createdAt": at, "updatedAt": at });
+    let message = |id: &str, chat: &str, at: &str| json!({ "id": id, "projectId": "ml", "chatId": chat, "author": "you", "text": id, "createdAt": at });
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml],
+        "chats": [chat("old", "2026-12-01T10:00:00.000Z"), chat("new", "2026-12-02T10:00:00.000Z")],
+        "messages": [
+            message("m1", "old", "2026-12-01T10:00:00.000Z"),
+            message("m2", "new", "2026-12-02T10:00:00.000Z"),
+        ]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, chats) = call(&app, "GET", "/api/chats?project=ml", None, None).await;
+    assert_eq!(chats[0]["id"], "new");
+    assert_eq!(chats[1]["id"], "old");
+    let (_, shown) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
+    assert_eq!(shown[0]["id"], "m2");
+}

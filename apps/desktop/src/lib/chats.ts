@@ -4,13 +4,16 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   chatMessages,
   lessonMessages,
+  newChat,
   sendChat,
   sendLesson,
   type AgentId,
   type Attachment,
   type ChatMessage,
   type Prerequisite,
+  type Sent,
 } from "./commands";
+import { noteWeek } from "./usage";
 
 export interface ChatState {
   /** `null` until loaded. */
@@ -18,9 +21,11 @@ export interface ChatState {
   /** The answer so far while the agent writes; empty while it thinks; `null` when it's done. */
   reply: string | null;
   error: string | null;
+  /** The earlier chat shown; `null` for the one in use. */
+  chat: string | null;
 }
 
-const EMPTY: ChatState = { messages: null, reply: null, error: null };
+const EMPTY: ChatState = { messages: null, reply: null, error: null, chat: null };
 /** Every conversation by its key: a chat's or a lesson's. */
 const talks = new Map<string, ChatState>();
 const listeners = new Set<() => void>();
@@ -45,14 +50,16 @@ async function load(key: string, read: () => Promise<ChatMessage[]>) {
 async function talk(
   key: string,
   mine: ChatMessage | null,
-  answer: (onText: (piece: string) => void) => Promise<ChatMessage>,
+  agent: AgentId,
+  answer: (onText: (piece: string) => void) => Promise<Sent>,
   read: () => Promise<ChatMessage[]>,
 ) {
   const before = talks.get(key)?.messages ?? [];
   change(key, { messages: mine ? [...before, mine] : before, reply: "", error: null });
   try {
-    const saved = await answer((piece) => change(key, { reply: (talks.get(key)?.reply ?? "") + piece }));
-    change(key, { messages: [...(talks.get(key)?.messages ?? []), saved], reply: null });
+    const sent = await answer((piece) => change(key, { reply: (talks.get(key)?.reply ?? "") + piece }));
+    noteWeek(agent, sent.week);
+    change(key, { messages: [...(talks.get(key)?.messages ?? []), sent.message], reply: null });
   } catch (error) {
     change(key, { reply: null, error: `Couldn't answer: ${String(error)}` });
   }
@@ -72,14 +79,13 @@ function pending(project: string | null, text: string, files: string[]): ChatMes
   };
 }
 
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 function useTalk(key: string, read: () => Promise<ChatMessage[]>): ChatState {
-  const state = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => talks.get(key) ?? EMPTY,
-  );
+  const state = useSyncExternalStore(subscribe, () => talks.get(key) ?? EMPTY);
 
   // Load again on every visit, unless an answer is still coming: the data may have changed
   // elsewhere, for example on another device.
@@ -93,10 +99,14 @@ function useTalk(key: string, read: () => Promise<ChatMessage[]>): ChatState {
   return state;
 }
 
-/** One chat: the general one without a project, otherwise that project's. */
+/**
+ * One chat: the general one without a project, otherwise that project's. Shows the chat in use
+ * unless the learner opened an earlier one; a new chat keeps the old ones.
+ */
 export function useChat(project: string | null) {
   const key = `chat:${project ?? ""}`;
-  const read = useCallback(() => chatMessages(project), [project]);
+  const chat = useSyncExternalStore(subscribe, () => talks.get(key)?.chat ?? null);
+  const read = useCallback(() => chatMessages(project, chat), [project, chat]);
   const state = useTalk(key, read);
 
   const send = useCallback(
@@ -108,9 +118,11 @@ export function useChat(project: string | null) {
           text,
           files.map((file) => file.name),
         ),
+        agent,
         (onText) =>
           sendChat(
             project,
+            chat,
             text,
             files.map((file) => file.path),
             agent,
@@ -119,10 +131,30 @@ export function useChat(project: string | null) {
           ),
         read,
       ),
-    [key, project, read],
+    [key, project, chat, read],
   );
 
-  return { ...state, send };
+  /** Shows an earlier chat; writing in it makes it the one in use again. */
+  const open = useCallback(
+    (id: string) => {
+      if (talks.get(key)?.reply != null) return;
+      change(key, { chat: id, messages: null, error: null });
+    },
+    [key],
+  );
+
+  /** Starts a fresh chat. The old one stays, to go back to. */
+  const start = useCallback(async () => {
+    if (talks.get(key)?.reply != null) return;
+    try {
+      await newChat(project);
+      change(key, { chat: null, messages: [], error: null });
+    } catch (error) {
+      change(key, { error: `Couldn't start a new chat: ${String(error)}` });
+    }
+  }, [key, project]);
+
+  return { ...state, send, open, start };
 }
 
 /**
@@ -140,6 +172,7 @@ export function useLesson(project: string, lesson: string, buildsOn: Prerequisit
       void talk(
         key,
         text === null ? null : { ...pending(project, text, []), lesson },
+        agent,
         (onText) => sendLesson(project, lesson, buildsOn, text, agent, model, onText),
         read,
       );

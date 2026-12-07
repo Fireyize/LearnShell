@@ -13,9 +13,11 @@ use std::{
 
 use chrono::{Local, NaiveDate};
 use learnshell_agents::{
-    Agent, Turn,
+    Agent, Reply, Turn,
     attachments::{self, Kind},
+    usage::Week,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::library::Library;
@@ -32,6 +34,8 @@ const EARLIER_MAX_CHARS: usize = 60_000;
 pub struct Message {
     /// `None` for the general chat.
     pub project: Option<String>,
+    /// The chat to write in; `None` for the one in use.
+    pub chat: Option<String>,
     pub text: String,
     pub agent: Agent,
     pub model: String,
@@ -45,6 +49,31 @@ pub struct Folders {
     pub pasted: PathBuf,
 }
 
+/// The agent's saved answer, and how much of the week's limit it says is used.
+#[derive(Serialize)]
+pub struct Sent {
+    pub message: Value,
+    pub week: Option<Week>,
+}
+
+impl Sent {
+    pub(crate) async fn save(
+        library: &Library,
+        path: &str,
+        mut message: Value,
+        reply: Reply,
+    ) -> Result<Self, String> {
+        message["author"] = json!("agent");
+        message["text"] = json!(reply.text);
+        message["tokens"] = json!(reply.tokens);
+        let message = library.request("POST", path, Some(&message)).await?;
+        Ok(Self {
+            message,
+            week: reply.week,
+        })
+    }
+}
+
 /// Saves `message` with its files, lets the agent answer it, calls `on_text` with each piece of the
 /// answer, and returns the saved answer.
 pub async fn send(
@@ -52,9 +81,13 @@ pub async fn send(
     folders: &Folders,
     message: Message,
     on_text: impl FnMut(&str),
-) -> Result<Value, String> {
+) -> Result<Sent, String> {
     let earlier = library
-        .request("GET", &messages_path(message.project.as_deref()), None)
+        .request(
+            "GET",
+            &messages_path(message.project.as_deref(), message.chat.as_deref()),
+            None,
+        )
         .await?;
     let folder = chat_folder(&folders.chats, message.project.as_deref());
     let attached = {
@@ -70,12 +103,13 @@ pub async fn send(
         }
     }
     let names: Vec<&str> = attached.iter().map(|(name, _)| name.as_str()).collect();
-    library
+    let mine = library
         .request(
             "POST",
             "/messages",
             Some(&json!({
-                "projectId": message.project, "author": "you", "text": message.text, "files": names
+                "projectId": message.project, "chatId": message.chat, "author": "you",
+                "text": message.text, "files": names
             })),
         )
         .await?;
@@ -90,7 +124,7 @@ pub async fn send(
         .filter(|(_, kind)| *kind == Kind::Image)
         .map(|(name, _)| folder.join("files").join(name))
         .collect();
-    let answer = learnshell_agents::reply(
+    let reply = learnshell_agents::reply(
         &Turn {
             agent: message.agent,
             model: &message.model,
@@ -102,19 +136,14 @@ pub async fn send(
         on_text,
     )
     .await?;
-    library
-        .request(
-            "POST",
-            "/messages",
-            Some(&json!({
-                "projectId": message.project,
-                "author": "agent",
-                "text": answer,
-                "agent": message.agent,
-                "model": message.model,
-            })),
-        )
-        .await
+    // The answer goes to the chat the question went to, even if the learner started another since.
+    let answer = json!({
+        "projectId": message.project,
+        "chatId": mine["chatId"],
+        "agent": message.agent,
+        "model": message.model,
+    });
+    Sent::save(library, "/messages", answer, reply).await
 }
 
 /// One chat's own folder. It's made when the chat gets its first message.
@@ -250,11 +279,27 @@ pub(crate) fn files_note(folder: &Path, new: &[&str]) -> Option<String> {
     Some(note)
 }
 
-/// Where one chat's messages are read.
-pub fn messages_path(project: Option<&str>) -> String {
+/// Where one chat's messages are read: `chat`, or the one in use.
+pub fn messages_path(project: Option<&str>, chat: Option<&str>) -> String {
+    let mut query = Vec::new();
+    if let Some(id) = project {
+        query.push(format!("project={}", encoded(id)));
+    }
+    if let Some(id) = chat {
+        query.push(format!("chat={}", encoded(id)));
+    }
+    if query.is_empty() {
+        "/messages".into()
+    } else {
+        format!("/messages?{}", query.join("&"))
+    }
+}
+
+/// Where a project's chats, or the general chat's, are listed.
+pub fn chats_path(project: Option<&str>) -> String {
     match project {
-        Some(id) => format!("/messages?project={}", encoded(id)),
-        None => "/messages".into(),
+        Some(id) => format!("/chats?project={}", encoded(id)),
+        None => "/chats".into(),
     }
 }
 
@@ -440,6 +485,7 @@ mod tests {
                 &folders,
                 Message {
                     project: Some("ml".into()),
+                    chat: None,
                     text: "Which project is this chat in, and what is the word in the attached \
                            file? Answer with the name and the word only."
                         .into(),
@@ -452,10 +498,15 @@ mod tests {
             .await
             .unwrap();
             assert!(pieces > 0, "{agent:?} sent its answer");
-            let text = answer["text"].as_str().unwrap();
+            assert!(
+                answer.message["tokens"].as_u64().unwrap() > 0,
+                "{agent:?} said what it cost"
+            );
+            let text = answer.message["text"].as_str().unwrap();
             assert!(
                 text.contains("ML Engineering") && text.contains("MANGO"),
-                "{agent:?} knew the project and read the file: {answer}"
+                "{agent:?} knew the project and read the file: {}",
+                answer.message
             );
         }
         let chat = library
@@ -558,8 +609,12 @@ mod tests {
 
     #[test]
     fn project_ids_are_safe_in_the_path() {
-        assert_eq!(messages_path(None), "/messages");
-        assert_eq!(messages_path(Some("ml")), "/messages?project=ml");
-        assert_eq!(messages_path(Some("a b&c")), "/messages?project=a%20b%26c");
+        assert_eq!(messages_path(None, None), "/messages");
+        assert_eq!(messages_path(Some("ml"), None), "/messages?project=ml");
+        assert_eq!(messages_path(None, Some("c1")), "/messages?chat=c1");
+        assert_eq!(
+            messages_path(Some("a b&c"), Some("c1")),
+            "/messages?project=a%20b%26c&chat=c1"
+        );
     }
 }

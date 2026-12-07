@@ -7,11 +7,11 @@ mod update;
 
 use std::{path::PathBuf, time::SystemTime};
 
-use chat::Folders;
-use learnshell_agents::{Agent, AgentStatus, Model};
+use chat::{Folders, Sent};
+use learnshell_agents::{Agent, AgentStatus, Model, usage::Week};
 use library::{Library, Status};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{
     AppHandle, Manager, State,
     ipc::{Channel, InvokeBody, Request},
@@ -39,15 +39,38 @@ async fn agent_models(agent: Agent) -> Result<Vec<Model>, String> {
     learnshell_agents::models(agent).await
 }
 
-/// One chat's messages, oldest first. No project means the general chat.
+/// One chat's messages, oldest first: `chat`, or the one in use. No project means the general
+/// chat.
 #[tauri::command]
 async fn chat_messages(
     library: State<'_, Library>,
     project: Option<String>,
+    chat: Option<String>,
 ) -> Result<Value, String> {
+    let path = chat::messages_path(project.as_deref(), chat.as_deref());
+    library.request("GET", &path, None).await
+}
+
+/// A project's earlier chats, or the general chat's, last written in first.
+#[tauri::command]
+async fn chat_list(library: State<'_, Library>, project: Option<String>) -> Result<Value, String> {
     library
-        .request("GET", &chat::messages_path(project.as_deref()), None)
+        .request("GET", &chat::chats_path(project.as_deref()), None)
         .await
+}
+
+/// Starts a fresh chat in a project, or in the general chat, and returns it.
+#[tauri::command]
+async fn chat_new(library: State<'_, Library>, project: Option<String>) -> Result<Value, String> {
+    library
+        .request("POST", "/chats", Some(&json!({ "projectId": project })))
+        .await
+}
+
+/// How much of the week's limit `agent` has used, if it can say without an answer.
+#[tauri::command]
+async fn agent_week(agent: Agent) -> Result<Option<Week>, String> {
+    learnshell_agents::usage::week(agent).await
 }
 
 /// Saves the learner's message, lets the agent answer on this computer, sends each piece of the
@@ -58,14 +81,16 @@ async fn chat_send(
     library: State<'_, Library>,
     folders: State<'_, Folders>,
     project: Option<String>,
+    chat: Option<String>,
     text: String,
     files: Vec<PathBuf>,
     agent: Agent,
     model: String,
     on_text: Channel<String>,
-) -> Result<Value, String> {
+) -> Result<Sent, String> {
     let message = chat::Message {
         project,
+        chat,
         text,
         agent,
         model,
@@ -103,7 +128,7 @@ async fn lesson_send(
     agent: Agent,
     model: String,
     on_text: Channel<String>,
-) -> Result<Value, String> {
+) -> Result<Sent, String> {
     let request = lesson::Request {
         project,
         lesson,
@@ -261,7 +286,10 @@ pub fn run() {
             app_version,
             detect_agents,
             agent_models,
+            agent_week,
             chat_messages,
+            chat_list,
+            chat_new,
             chat_send,
             lesson_messages,
             lesson_send,

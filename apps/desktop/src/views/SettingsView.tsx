@@ -172,6 +172,7 @@ function ServerSection() {
         <>
           <Row label="Address" value={status.address ?? ""} />
           <Row label="Status" value={status.problem ?? "connected"} />
+          {status.version && <Row label="Server version" value={status.version} />}
           <AddDevice disabled={busy || status.problem !== null} />
           {status.localProjects > 0 && (
             <Row

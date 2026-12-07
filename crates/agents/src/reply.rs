@@ -17,7 +17,10 @@ use tokio::{
     process::Command,
 };
 
-use crate::{Agent, hide_console_window};
+use crate::{
+    Agent, hide_console_window,
+    usage::{self, Week},
+};
 
 /// One message to an agent, with everything it should know.
 pub struct Turn<'a> {
@@ -35,6 +38,17 @@ pub struct Turn<'a> {
     pub images: &'a [PathBuf],
 }
 
+/// The agent's whole answer to one message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub text: String,
+    /// How many tokens the turn held at its end: everything the agent read and wrote. It grows with
+    /// the chat, since every message sends the conversation along.
+    pub tokens: Option<u64>,
+    /// How much of the week's limit is used, if the agent said.
+    pub week: Option<Week>,
+}
+
 /// A model to pick under the chat box.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Model {
@@ -44,12 +58,12 @@ pub struct Model {
 }
 
 /// Sends `turn` and calls `on_text` with each piece of the answer as it arrives. Returns the whole
-/// answer, or a message that says what went wrong.
+/// answer with what it cost, or a message that says what went wrong.
 ///
 /// # Errors
 /// If the agent isn't installed, can't start, or answers with an error, for example because it
 /// isn't signed in.
-pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<String, String> {
+pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Reply, String> {
     let name = turn.agent.name();
     let program =
         which::which(turn.agent.program()).map_err(|_| format!("{name} isn't installed"))?;
@@ -97,7 +111,7 @@ async fn run(
     prompt: &str,
     agent: Agent,
     on_text: &mut impl FnMut(&str),
-) -> Result<String, String> {
+) -> Result<Reply, String> {
     command
         .current_dir(folder)
         .stdin(Stdio::piped())
@@ -213,6 +227,8 @@ struct Answer {
     result: Option<Result<String, String>>,
     /// Why Codex stopped, if it failed.
     failure: Option<String>,
+    tokens: Option<u64>,
+    week: Option<Week>,
 }
 
 impl Answer {
@@ -222,6 +238,8 @@ impl Answer {
             text: String::new(),
             result: None,
             failure: None,
+            tokens: None,
+            week: None,
         }
     }
 
@@ -253,7 +271,12 @@ impl Answer {
                     _ => None,
                 }
             }
+            "rate_limit_event" => {
+                self.week = usage::claude_week(event).or(self.week);
+                None
+            }
             "result" => {
+                self.tokens = claude_tokens(&event["usage"]);
                 let text = event["result"].as_str().unwrap_or_default().to_owned();
                 self.result = Some(if event["is_error"] == true {
                     Err(if text.is_empty() {
@@ -280,6 +303,14 @@ impl Answer {
                     format!("\n\n{text}")
                 })
             }
+            "turn.completed" => {
+                let usage = &event["usage"];
+                self.tokens = Some(
+                    usage["input_tokens"].as_u64().unwrap_or(0)
+                        + usage["output_tokens"].as_u64().unwrap_or(0),
+                );
+                None
+            }
             "turn.failed" => {
                 self.failure = event["error"]["message"].as_str().map(str::to_owned);
                 None
@@ -293,7 +324,7 @@ impl Answer {
     }
 
     /// The whole answer once the agent has stopped. `errors` is what it wrote to its error output.
-    fn finish(self, errors: &str) -> Result<String, String> {
+    fn finish(self, errors: &str) -> Result<Reply, String> {
         if let Some(failure) = self.failure {
             return Err(failure);
         }
@@ -303,8 +334,30 @@ impl Answer {
             _ if !self.text.trim().is_empty() => Ok(self.text),
             _ => Err(last_lines(errors).unwrap_or_else(|| "it stopped without an answer".into())),
         };
-        answer.map(|text| text.trim().to_owned())
+        answer.map(|text| Reply {
+            text: text.trim().to_owned(),
+            tokens: self.tokens,
+            week: self.week,
+        })
     }
+}
+
+/// Claude Code's tokens at the end of a turn: its last request, which held everything before it.
+fn claude_tokens(usage: &Value) -> Option<u64> {
+    let last = usage["iterations"]
+        .as_array()
+        .and_then(|iterations| iterations.last())
+        .unwrap_or(usage);
+    let tokens = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "output_tokens",
+    ]
+    .map(|key| last[key].as_u64().unwrap_or(0))
+    .iter()
+    .sum();
+    (tokens > 0).then_some(tokens)
 }
 
 /// The end of an error output, which usually says what went wrong.
@@ -395,11 +448,19 @@ mod tests {
                 r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
                 r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#,
                 r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" there"}}}"#,
-                r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there"}"#,
+                r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.44,"resetsAt":7}}}}"#,
+                r#"{"type":"result","subtype":"success","is_error":false,"result":"Hi there","usage":{"input_tokens":2,"cache_read_input_tokens":9000,"output_tokens":50,"iterations":[{"input_tokens":1,"cache_read_input_tokens":4000,"output_tokens":20},{"input_tokens":1,"cache_read_input_tokens":5000,"cache_creation_input_tokens":100,"output_tokens":30}]}}"#,
             ],
         );
         assert_eq!(pieces, ["Hi", " there"]);
-        assert_eq!(answer.finish("").unwrap(), "Hi there");
+        let reply = answer.finish("").unwrap();
+        assert_eq!(reply.text, "Hi there");
+        assert_eq!(
+            reply.tokens,
+            Some(5131),
+            "the last request held the whole turn"
+        );
+        assert_eq!(reply.week.unwrap().resets_at, Some(7));
     }
 
     #[test]
@@ -423,14 +484,13 @@ mod tests {
                 r#"{"type":"item.completed","item":{"type":"error","message":"a tool is off"}}"#,
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"First."}}"#,
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"Second."}}"#,
-                r#"{"type":"turn.completed"}"#,
+                r#"{"type":"turn.completed","usage":{"input_tokens":18656,"cached_input_tokens":8576,"output_tokens":6}}"#,
             ],
         );
         assert_eq!(pieces, ["First.", "\n\nSecond."]);
-        assert_eq!(
-            answer.finish("WARNING: noise").unwrap(),
-            "First.\n\nSecond."
-        );
+        let reply = answer.finish("WARNING: noise").unwrap();
+        assert_eq!(reply.text, "First.\n\nSecond.");
+        assert_eq!(reply.tokens, Some(18_662));
 
         let (_, failed) = read_all(
             Agent::Codex,

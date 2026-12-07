@@ -55,6 +55,8 @@ const ICONS = {
   teacher: { lucide: L.User, phosphor: P.ChalkboardTeacherIcon, emoji: "teacher" },
   pin: { lucide: L.MapPin, phosphor: P.MapPinIcon, emoji: "round-pushpin" },
   allowed: { lucide: L.CircleCheck, phosphor: P.CheckCircleIcon, emoji: "check-mark-button" },
+  history: { lucide: L.History, phosphor: P.ClockCounterClockwiseIcon, emoji: "hourglass-not-done" },
+  compose: { lucide: L.SquarePen, phosphor: P.NotePencilIcon, emoji: "memo" },
 } satisfies Record<string, Entry>;
 
 export type IconName = keyof typeof ICONS;

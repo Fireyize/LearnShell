@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use super::{
     graphs::{self, Graph},
-    messages::{self, Message},
+    messages::{self, Chat, Message},
     projects::{self, Project},
     required,
 };
@@ -26,6 +26,10 @@ struct Library {
     /// imports.
     #[serde(default)]
     graphs: Vec<Graph>,
+    /// The chats the messages belong to. Optional, so a library from before there were several
+    /// chats still imports: its messages go to the chat in use.
+    #[serde(default)]
+    chats: Vec<Chat>,
     /// Optional, so a library from before chats were stored still imports.
     #[serde(default)]
     messages: Vec<Message>,
@@ -41,7 +45,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new().route("/import", post(import))
 }
 
-/// Adds every category, project, graph and message in one transaction: all of it or nothing. A category whose name
+/// Adds every category, project, graph, chat and message in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
 /// A project or message id that already exists here stops the import with 409.
 async fn import(
@@ -96,8 +100,17 @@ async fn import(
             })?;
     }
 
+    for chat in library.chats {
+        messages::import_chat(&mut tx, chat)
+            .await
+            .map_err(|error| match error {
+                ApiError::Database(error) => already_here(error),
+                other => other,
+            })?;
+    }
+
     for message in library.messages {
-        messages::import(&mut *tx, message)
+        messages::import(&mut tx, message)
             .await
             .map_err(|error| match error {
                 ApiError::Database(error) => already_here(error),

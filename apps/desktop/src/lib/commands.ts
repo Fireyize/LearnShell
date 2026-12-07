@@ -42,10 +42,25 @@ export function agentModels(agent: AgentId): Promise<AgentModel[]> {
   return invoke("agent_models", { agent });
 }
 
+/** How much of the week's limit an agent has used. */
+export interface Week {
+  /** From 0 to 100. */
+  percent: number;
+  /** When the week starts over, in seconds since 1970. */
+  resetsAt: number | null;
+}
+
+/** How much of the week's limit `agent` has used, if it can say without an answer (Codex can). */
+export function agentWeek(agent: AgentId): Promise<Week | null> {
+  return invoke("agent_week", { agent });
+}
+
 export interface ChatMessage {
   id: string;
   /** `null` in the general chat. */
   projectId: string | null;
+  /** The chat it belongs to; `null` in a lesson. */
+  chatId?: string | null;
   /** The idea a lesson's message belongs to; `null` in a chat. */
   lesson?: string | null;
   author: "you" | "agent";
@@ -55,14 +70,43 @@ export interface ChatMessage {
   model: string;
   /** The names of the files the learner attached. */
   files: string[];
+  /** How many tokens the agent's turn held, when it said. */
+  tokens?: number | null;
   createdAt: string;
 }
 
-/** One chat's messages, oldest first. No project means the general chat. */
-export async function chatMessages(project: string | null): Promise<ChatMessage[]> {
-  const messages = await invoke<ChatMessage[]>("chat_messages", { project });
+/** An agent's saved answer, and how much of the week's limit it says is used. */
+export interface Sent {
+  message: ChatMessage;
+  week: Week | null;
+}
+
+/** One chat's messages, oldest first: `chat`, or the one in use. No project means the general chat. */
+export async function chatMessages(project: string | null, chat: string | null): Promise<ChatMessage[]> {
+  const messages = await invoke<ChatMessage[]>("chat_messages", { project, chat });
   // A server from before files were stored leaves them out.
   return messages.map((message) => ({ ...message, files: message.files ?? [] }));
+}
+
+/** One conversation in a project, or in the general chat. */
+export interface ChatSummary {
+  id: string;
+  projectId: string | null;
+  /** The learner's first words in it. */
+  title: string;
+  createdAt: string;
+  /** When it was last written in. */
+  updatedAt: string;
+}
+
+/** A project's chats, or the general chat's, last written in first. */
+export function chatList(project: string | null): Promise<ChatSummary[]> {
+  return invoke("chat_list", { project });
+}
+
+/** Starts a fresh chat, which is the one in use from now on. The old ones stay. */
+export function newChat(project: string | null): Promise<ChatSummary> {
+  return invoke("chat_new", { project });
 }
 
 /** One lesson's messages, oldest first. */
@@ -90,7 +134,7 @@ export function sendLesson(
   agent: AgentId,
   model: string,
   onText: (piece: string) => void,
-): Promise<ChatMessage> {
+): Promise<Sent> {
   const channel = new Channel<string>();
   channel.onmessage = onText;
   return invoke("lesson_send", { project, lesson, buildsOn, text, agent, model, onText: channel });
@@ -117,20 +161,22 @@ export async function pasteAttachment(file: File): Promise<string> {
 }
 
 /**
- * Saves the message with its files (paths on this computer) and lets the agent answer it on this
- * computer. `onText` gets each piece of the answer as it arrives; resolves to the saved answer.
+ * Saves the message with its files (paths on this computer) in `chat`, or the chat in use, and
+ * lets the agent answer it on this computer. `onText` gets each piece of the answer as it arrives;
+ * resolves to the saved answer.
  */
 export function sendChat(
   project: string | null,
+  chat: string | null,
   text: string,
   files: string[],
   agent: AgentId,
   model: string,
   onText: (piece: string) => void,
-): Promise<ChatMessage> {
+): Promise<Sent> {
   const channel = new Channel<string>();
   channel.onmessage = onText;
-  return invoke("chat_send", { project, text, files, agent, model, onText: channel });
+  return invoke("chat_send", { project, chat, text, files, agent, model, onText: channel });
 }
 
 /** Sends a request to the LearnShell API, wherever the data lives. `path` is below `/api`, like `/projects`. */
@@ -150,6 +196,8 @@ export interface ServerStatus {
   address: string | null;
   /** Why the connected server can't be used right now. */
   problem: string | null;
+  /** The connected server's version. */
+  version: string | null;
   /** Projects still on this computer, ready to move to the server. */
   localProjects: number;
 }
