@@ -9,6 +9,8 @@ export interface Idea {
   label: string;
   icon: IconName;
   state: IdeaState;
+  /** The ids of the sources it was built from, which its lessons teach from. */
+  sources?: string[];
 }
 
 /** What the learner needs to know about an exam; the format decides how to prepare. */

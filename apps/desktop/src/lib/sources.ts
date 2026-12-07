@@ -6,22 +6,18 @@ import {
   addSourceText,
   deleteSource,
   sourceList,
-  sourcesByIdea,
-  type Mention,
   type Source,
 } from "./commands";
 
 interface Shelf {
   sources: Source[];
-  /** For each idea, the sources that mention it, most mentions first. */
-  byIdea: Record<string, Mention[]>;
   /** How many additions are still on their way. */
   adding: number;
   /** What went wrong last, until the next change. */
   problem: string | null;
 }
 
-const EMPTY: Shelf = { sources: [], byIdea: {}, adding: 0, problem: null };
+const EMPTY: Shelf = { sources: [], adding: 0, problem: null };
 const shelves = new Map<string, Shelf>();
 const listeners = new Set<() => void>();
 
@@ -32,17 +28,11 @@ function change(project: string, update: Partial<Shelf>) {
 
 /** Reads a project's sources again, for example after its chat's agent changed them. */
 export async function reloadSources(project: string) {
-  // An older server has no by-idea route; the ideas then just show no sources.
-  const [sources, byIdea] = await Promise.allSettled([sourceList(project), sourcesByIdea(project)]);
-  if (sources.status === "rejected") {
-    change(project, { problem: `Couldn't load the sources: ${String(sources.reason)}` });
-    return;
+  try {
+    change(project, { sources: await sourceList(project) });
+  } catch (error) {
+    change(project, { problem: `Couldn't load the sources: ${String(error)}` });
   }
-  const mentions = byIdea.status === "fulfilled" ? byIdea.value : [];
-  change(project, {
-    sources: sources.value,
-    byIdea: Object.fromEntries(mentions.map((idea) => [idea.ideaId, idea.sources])),
-  });
 }
 
 async function adding(project: string, add: () => Promise<string | null>) {

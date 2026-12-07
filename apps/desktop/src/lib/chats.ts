@@ -14,6 +14,7 @@ import {
   type Progress,
   type Sent,
 } from "./commands";
+import { useLibrary } from "../data/library";
 import { reloadSources } from "./sources";
 import { noteCache, noteWeek } from "./usage";
 
@@ -117,6 +118,7 @@ export function useChat(project: string | null) {
   const chat = useSyncExternalStore(subscribe, () => talks.get(key)?.chat ?? null);
   const read = useCallback(() => chatMessages(project, chat), [project, chat]);
   const state = useTalk(key, read);
+  const { reload } = useLibrary();
 
   const send = useCallback(
     (text: string, files: Attachment[], agent: AgentId, model: string) =>
@@ -139,11 +141,13 @@ export function useChat(project: string | null) {
             onProgress,
           ),
         read,
-        // A project chat's agent may have changed the knowledge base.
+        // A project chat's agent may have changed the knowledge base and the idea graph.
       ).then(() => {
-        if (project) void reloadSources(project);
+        if (!project) return;
+        void reloadSources(project);
+        void reload();
       }),
-    [key, project, chat, read],
+    [key, project, chat, read, reload],
   );
 
   /** Shows an earlier chat; writing in it makes it the one in use again. */

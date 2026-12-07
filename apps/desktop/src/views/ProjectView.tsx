@@ -27,7 +27,7 @@ interface ProjectViewProps {
 }
 
 export function ProjectView({ project, source, find, onOpenSource, onCloseSource, onOpenLesson }: ProjectViewProps) {
-  const { sources, byIdea, adding, problem } = useSources(project.id);
+  const { sources, adding, problem } = useSources(project.id);
   const dragging = useFileDrop("sources", (paths) => void addFiles(project.id, paths));
   usePasteSources(project.id);
   const exam = project.exam;
@@ -69,7 +69,6 @@ export function ProjectView({ project, source, find, onOpenSource, onCloseSource
             <IdeaGraph
               project={project}
               sources={sources}
-              byIdea={byIdea}
               onOpenIdea={(idea) => onOpenLesson({ project: project.id, title: idea.label })}
               onOpenSource={onOpenSource}
             />

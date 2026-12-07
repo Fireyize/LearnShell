@@ -1,12 +1,13 @@
-//! Each project's idea graph: the ideas it's made of, which ideas build on which, and the idea the
-//! learner is working on now.
+//! Each project's idea graph: the ideas it's made of, which ideas build on which, the sources and
+//! practice exam questions each idea's lessons teach from, and the idea the learner is working on
+//! now.
 
 use std::collections::{HashMap, HashSet};
 
 use axum::{
     Json, Router,
     extract::{Path, State},
-    routing::{get, put},
+    routing::get,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -20,6 +21,11 @@ const ICON_MAX: usize = 64;
 /// More ideas than a course has, few enough to check in one go.
 const IDEAS_MAX: usize = 1_000;
 const STATES: [&str; 3] = ["new", "fading", "solid"];
+const FORMAT_MAX: usize = 200;
+/// A long question with its answers fits.
+const QUESTION_MAX: usize = 20_000;
+/// More than one idea is asked about, even across several practice exams.
+const QUESTIONS_MAX: usize = 200;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +60,23 @@ struct Idea {
     /// The ideas in the same graph this one builds on.
     #[serde(default)]
     builds_on: Vec<String>,
+    /// The ids of the project's sources the idea was built from, which its lessons teach from.
+    #[serde(default)]
+    sources: Vec<String>,
+    /// Questions on this idea from practice exams.
+    #[serde(default)]
+    questions: Vec<Question>,
+}
+
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct Question {
+    /// The id of the source it came from, if it's one of the project's sources.
+    #[serde(default)]
+    source: Option<String>,
+    /// How it's asked, in the exam's words: "multiple choice, one right answer".
+    format: String,
+    text: String,
 }
 
 impl GraphInput {
@@ -85,12 +108,41 @@ impl GraphInput {
                     }
                 })
                 .transpose()?;
+            if idea.questions.len() > QUESTIONS_MAX {
+                return Err(ApiError::invalid(format!(
+                    "an idea takes at most {QUESTIONS_MAX} questions"
+                )));
+            }
+            let mut sources = Vec::new();
+            for source in idea.sources {
+                let source = required("idea source", &source, ID_MAX)?;
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+            let questions = idea
+                .questions
+                .into_iter()
+                .map(|question| {
+                    Ok(Question {
+                        source: question
+                            .source
+                            .map(|source| optional("question source", &source, ID_MAX))
+                            .transpose()?
+                            .filter(|source| !source.is_empty()),
+                        format: required("question format", &question.format, FORMAT_MAX)?,
+                        text: required("question text", &question.text, QUESTION_MAX)?,
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?;
             ideas.push(Idea {
                 id,
                 title: required("idea title", &idea.title, TITLE_MAX)?,
                 icon: required("idea icon", &idea.icon, ICON_MAX)?,
                 state,
                 builds_on: idea.builds_on,
+                sources,
+                questions,
             });
         }
         for idea in &mut ideas {
@@ -167,7 +219,7 @@ fn in_a_circle(ideas: &[Idea]) -> Option<&str> {
 pub fn router() -> Router<SqlitePool> {
     Router::new()
         .route("/graphs", get(list))
-        .route("/projects/{id}/graph", put(replace))
+        .route("/projects/{id}/graph", get(read).put(replace))
 }
 
 #[derive(sqlx::FromRow)]
@@ -179,41 +231,97 @@ struct IdeaRow {
     state: String,
 }
 
+#[derive(sqlx::FromRow)]
+struct QuestionRow {
+    project_id: String,
+    idea_id: String,
+    #[sqlx(flatten)]
+    question: Question,
+}
+
 /// Every project's graph, projects without ideas included.
 async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Graph>>, ApiError> {
-    let projects: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, current_idea FROM projects ORDER BY name")
-            .fetch_all(&db)
-            .await?;
-    let ideas: Vec<IdeaRow> = sqlx::query_as(
-        "SELECT project_id, id, title, icon, state FROM ideas ORDER BY project_id, position",
+    Ok(Json(load(&db, None).await?))
+}
+
+/// One project's graph.
+async fn read(
+    State(db): State<SqlitePool>,
+    Path(project): Path<String>,
+) -> Result<Json<Graph>, ApiError> {
+    load(&db, Some(&project))
+        .await?
+        .pop()
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+/// The graphs of every project, or of `project` only.
+async fn load(db: &SqlitePool, project: Option<&str>) -> Result<Vec<Graph>, ApiError> {
+    let projects: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT id, current_idea FROM projects WHERE ?1 IS NULL OR id = ?1 ORDER BY name",
     )
-    .fetch_all(&db)
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    let ideas: Vec<IdeaRow> = sqlx::query_as(
+        "SELECT project_id, id, title, icon, state FROM ideas
+         WHERE ?1 IS NULL OR project_id = ?1 ORDER BY project_id, position",
+    )
+    .bind(project)
+    .fetch_all(db)
     .await?;
     let links: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT project_id, idea_id, builds_on FROM idea_links ORDER BY project_id, rowid",
+        "SELECT project_id, idea_id, builds_on FROM idea_links
+         WHERE ?1 IS NULL OR project_id = ?1 ORDER BY project_id, rowid",
     )
-    .fetch_all(&db)
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    let sources: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT project_id, idea_id, source_id FROM idea_sources
+         WHERE ?1 IS NULL OR project_id = ?1 ORDER BY project_id, idea_id, position",
+    )
+    .bind(project)
+    .fetch_all(db)
+    .await?;
+    let questions: Vec<QuestionRow> = sqlx::query_as(
+        "SELECT project_id, idea_id, source_id AS source, format, text FROM idea_questions
+         WHERE ?1 IS NULL OR project_id = ?1 ORDER BY project_id, idea_id, position",
+    )
+    .bind(project)
+    .fetch_all(db)
     .await?;
 
     let mut builds_on: HashMap<(String, String), Vec<String>> = HashMap::new();
     for (project, idea, other) in links {
         builds_on.entry((project, idea)).or_default().push(other);
     }
+    let mut sources_of: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for (project, idea, source) in sources {
+        sources_of.entry((project, idea)).or_default().push(source);
+    }
+    let mut questions_on: HashMap<(String, String), Vec<Question>> = HashMap::new();
+    for row in questions {
+        questions_on
+            .entry((row.project_id, row.idea_id))
+            .or_default()
+            .push(row.question);
+    }
     let mut by_project: HashMap<String, Vec<Idea>> = HashMap::new();
     for row in ideas {
-        let links = builds_on
-            .remove(&(row.project_id.clone(), row.id.clone()))
-            .unwrap_or_default();
+        let key = (row.project_id.clone(), row.id.clone());
         by_project.entry(row.project_id).or_default().push(Idea {
             id: row.id,
             title: row.title,
             icon: row.icon,
             state: Some(row.state),
-            builds_on: links,
+            builds_on: builds_on.remove(&key).unwrap_or_default(),
+            sources: sources_of.remove(&key).unwrap_or_default(),
+            questions: questions_on.remove(&key).unwrap_or_default(),
         });
     }
-    let graphs = projects
+    Ok(projects
         .into_iter()
         .map(|(project_id, current)| Graph {
             fields: GraphInput {
@@ -222,12 +330,11 @@ async fn list(State(db): State<SqlitePool>) -> Result<Json<Vec<Graph>>, ApiError
             },
             project_id,
         })
-        .collect();
-    Ok(Json(graphs))
+        .collect())
 }
 
 /// Replaces a project's graph. Ideas that stay keep what's known about them, ideas left out go,
-/// and the links are the given ones.
+/// and the links, sources and questions are the given ones.
 async fn replace(
     State(db): State<SqlitePool>,
     Path(project): Path<String>,
@@ -255,12 +362,16 @@ pub(super) async fn write(db: &mut SqliteConnection, graph: Graph) -> Result<Gra
     if exists.is_none() {
         return Err(ApiError::NotFound);
     }
+    names_own_sources(db, &project, &fields.ideas).await?;
 
     // Links first, so removing an idea doesn't trip over a link that's about to go anyway.
-    sqlx::query("DELETE FROM idea_links WHERE project_id = ?1")
-        .bind(&project)
-        .execute(&mut *db)
-        .await?;
+    for delete in [
+        "DELETE FROM idea_links WHERE project_id = ?1",
+        "DELETE FROM idea_sources WHERE project_id = ?1",
+        "DELETE FROM idea_questions WHERE project_id = ?1",
+    ] {
+        sqlx::query(delete).bind(&project).execute(&mut *db).await?;
+    }
     // Ideas that stay are updated in place, so whatever hangs on them later stays too.
     let mut keep = Vec::with_capacity(fields.ideas.len());
     let mut ideas = Vec::with_capacity(fields.ideas.len());
@@ -307,6 +418,7 @@ pub(super) async fn write(db: &mut SqliteConnection, graph: Graph) -> Result<Gra
             .execute(&mut *db)
             .await?;
         }
+        write_material(db, &project, idea).await?;
     }
     sqlx::query("UPDATE projects SET current_idea = ?2 WHERE id = ?1")
         .bind(&project)
@@ -321,4 +433,67 @@ pub(super) async fn write(db: &mut SqliteConnection, graph: Graph) -> Result<Gra
             ideas,
         },
     })
+}
+
+/// Checks that every source the ideas name is one of the project's own.
+async fn names_own_sources(
+    db: &mut SqliteConnection,
+    project: &str,
+    ideas: &[Idea],
+) -> Result<(), ApiError> {
+    let known: HashSet<String> = sqlx::query_scalar("SELECT id FROM sources WHERE project_id = ?1")
+        .bind(project)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .collect();
+    for idea in ideas {
+        let mut named = idea.sources.iter().chain(
+            idea.questions
+                .iter()
+                .filter_map(|question| question.source.as_ref()),
+        );
+        if let Some(source) = named.find(|source| !known.contains(*source)) {
+            return Err(ApiError::invalid(format!(
+                "the idea {} names the source {source}, which isn't in the project",
+                idea.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Stores the sources an idea was built from and its questions, in their order.
+async fn write_material(
+    db: &mut SqliteConnection,
+    project: &str,
+    idea: &Idea,
+) -> Result<(), ApiError> {
+    for (position, source) in idea.sources.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO idea_sources (project_id, idea_id, source_id, position)
+             VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind(project)
+        .bind(&idea.id)
+        .bind(source)
+        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+        .execute(&mut *db)
+        .await?;
+    }
+    for (position, question) in idea.questions.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO idea_questions (project_id, idea_id, position, source_id, format, text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(project)
+        .bind(&idea.id)
+        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+        .bind(&question.source)
+        .bind(&question.format)
+        .bind(&question.text)
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
 }

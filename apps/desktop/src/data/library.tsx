@@ -35,6 +35,8 @@ interface StoredIdea {
   icon: string;
   state: IdeaState;
   buildsOn: string[];
+  /** Missing from a server too old to keep them. */
+  sources?: string[];
 }
 
 interface Library {
@@ -133,6 +135,7 @@ function toProject(stored: StoredProject, category: string, graph: StoredGraph |
         label: idea.title,
         icon: isIconName(idea.icon) ? idea.icon : "sparkle",
         state: idea.state,
+        sources: idea.sources ?? [],
       }))
     : (sample?.ideas ?? []);
   const edges: [string, string][] = graph

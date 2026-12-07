@@ -102,7 +102,6 @@ pub fn router() -> Router<SqlitePool> {
         .route("/projects/{project}/sources", get(list).post(create))
         .route("/projects/{project}/sources/order", put(reorder))
         .route("/projects/{project}/sources/texts", get(list_texts))
-        .route("/projects/{project}/sources/by-idea", get(by_idea))
         .route(
             "/projects/{project}/sources/{source}",
             get(read).put(update).delete(remove),
@@ -142,90 +141,6 @@ async fn list_texts(
     .fetch_all(&mut *connection)
     .await?;
     Ok(Json(sources))
-}
-
-/// Where an idea's name comes up in the project's sources.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IdeaSources {
-    idea_id: String,
-    /// The sources that mention it most, most mentions first.
-    sources: Vec<Mention>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Mention {
-    source_id: String,
-    count: usize,
-}
-
-/// How many sources each idea lists at most.
-const MENTIONS_MAX: usize = 5;
-
-/// For each idea of the project, the sources that mention it by name. Until agents link ideas to
-/// the sources they build them from, this is how an idea shows where its material is.
-async fn by_idea(
-    State(db): State<SqlitePool>,
-    Path(project): Path<String>,
-) -> Result<Json<Vec<IdeaSources>>, ApiError> {
-    let mut connection = db.acquire().await?;
-    project_exists(&mut connection, &project).await?;
-    let ideas: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, title FROM ideas WHERE project_id = ?1 ORDER BY position")
-            .bind(&project)
-            .fetch_all(&mut *connection)
-            .await?;
-    let sources: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, text FROM sources WHERE project_id = ?1 ORDER BY position, created_at, id",
-    )
-    .bind(&project)
-    .fetch_all(&mut *connection)
-    .await?;
-    Ok(Json(mentions(&ideas, &sources)))
-}
-
-fn mentions(ideas: &[(String, String)], sources: &[(String, String)]) -> Vec<IdeaSources> {
-    let texts: Vec<(&str, String)> = sources
-        .iter()
-        .map(|(id, text)| (id.as_str(), text.to_lowercase()))
-        .collect();
-    ideas
-        .iter()
-        .filter_map(|(idea, title)| {
-            let name = title.trim().to_lowercase();
-            if name.is_empty() {
-                return None;
-            }
-            let mut found: Vec<Mention> = texts
-                .iter()
-                .map(|(source, text)| Mention {
-                    source_id: (*source).to_owned(),
-                    count: count_word(text, &name),
-                })
-                .filter(|mention| mention.count > 0)
-                .collect();
-            // Stable, so equal counts keep the sources' own order.
-            found.sort_by_key(|mention| std::cmp::Reverse(mention.count));
-            found.truncate(MENTIONS_MAX);
-            (!found.is_empty()).then(|| IdeaSources {
-                idea_id: idea.clone(),
-                sources: found,
-            })
-        })
-        .collect()
-}
-
-/// How often `name` starts a word in `text`: "rule" counts in "rules" but not in "overrule".
-fn count_word(text: &str, name: &str) -> usize {
-    text.match_indices(name)
-        .filter(|(at, _)| {
-            !text[..*at]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
-        })
-        .count()
 }
 
 async fn read(
@@ -395,17 +310,5 @@ fn no_such_project(error: sqlx::Error) -> ApiError {
         ApiError::NotFound
     } else {
         error.into()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::count_word;
-
-    #[test]
-    fn a_name_counts_only_where_a_word_starts() {
-        assert_eq!(count_word("the chain rule, chain rules", "chain rule"), 2);
-        assert_eq!(count_word("overrule", "rule"), 0);
-        assert_eq!(count_word("über regel", "regel"), 1);
     }
 }

@@ -50,7 +50,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new().route("/import", post(import))
 }
 
-/// Adds every category, project, graph, source, chat and message in one transaction: all of it or nothing. A category whose name
+/// Adds every category, project, source, graph, chat and message in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
 /// A project or message id that already exists here stops the import with 409.
 async fn import(
@@ -96,20 +96,21 @@ async fn import(
             })?;
     }
 
-    for graph in library.graphs {
-        graphs::write(&mut tx, graph)
-            .await
-            .map_err(|error| match error {
-                ApiError::NotFound => ApiError::invalid("a graph names a project that isn't there"),
-                other => other,
-            })?;
-    }
-
     for source in library.sources {
         sources::import(&mut tx, source)
             .await
             .map_err(|error| match error {
                 ApiError::Database(error) => already_here(error),
+                other => other,
+            })?;
+    }
+
+    // After the sources, since ideas name the sources they were built from.
+    for graph in library.graphs {
+        graphs::write(&mut tx, graph)
+            .await
+            .map_err(|error| match error {
+                ApiError::NotFound => ApiError::invalid("a graph names a project that isn't there"),
                 other => other,
             })?;
     }

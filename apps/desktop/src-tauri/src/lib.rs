@@ -1,6 +1,7 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
 mod chat;
+mod graph;
 mod knowledge;
 mod lesson;
 mod library;

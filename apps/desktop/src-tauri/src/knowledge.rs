@@ -136,6 +136,16 @@ pub struct Shelf {
     order: String,
 }
 
+impl Shelf {
+    /// The file a source was laid out in.
+    pub fn file_of(&self, id: &str) -> Option<&str> {
+        self.laid
+            .iter()
+            .find(|laid| laid.id == id)
+            .map(|laid| laid.file.as_str())
+    }
+}
+
 struct Laid {
     file: String,
     id: String,
@@ -218,13 +228,13 @@ pub fn note(shelf: &Shelf, may_change: bool) -> String {
 }
 
 /// Takes what the agent changed in the laid-out sources back into the knowledge base, and returns
-/// whether anything changed.
+/// every source's id by the file name it has now.
 pub async fn take_back(
     library: &Library,
     folder: &Path,
     project: &str,
     shelf: Shelf,
-) -> Result<bool, String> {
+) -> Result<HashMap<String, String>, String> {
     let dir = folder.join(SOURCES_DIR);
     let mut found: HashMap<String, String> = HashMap::new();
     for entry in fs::read_dir(&dir)
@@ -237,7 +247,6 @@ pub async fn take_back(
         }
     }
     let path = sources_path(project);
-    let mut changed = false;
     // Every source's file name now, by id, to apply the order.
     let mut files: HashMap<String, String> = HashMap::new();
     let mut gone = Vec::new();
@@ -247,7 +256,6 @@ pub async fn take_back(
             Some(text) => {
                 if text != laid.text {
                     update(library, &path, &laid, &laid.title, &text).await?;
-                    changed = true;
                 }
                 files.insert(laid.id.clone(), laid.file);
             }
@@ -273,7 +281,6 @@ pub async fn take_back(
                 )
                 .await;
         }
-        changed = true;
     }
     let mut new: Vec<(String, String)> = found
         .into_iter()
@@ -286,14 +293,12 @@ pub async fn take_back(
         if let Some(id) = added["id"].as_str() {
             files.insert(id.to_owned(), name);
         }
-        changed = true;
     }
     let order = fs::read_to_string(folder.join(ORDER_FILE)).unwrap_or_default();
     if order != shelf.order {
         reorder(library, &path, &order, &files).await?;
-        changed = true;
     }
-    Ok(changed)
+    Ok(files.into_iter().map(|(id, file)| (file, id)).collect())
 }
 
 /// Puts the sources in the order of the file names in `order`. Sources it doesn't name keep their
@@ -679,7 +684,9 @@ mod tests {
             "Summary.md\nJoins.md\nLecture 1.md\n",
         )
         .unwrap();
-        assert!(take_back(&library, &folder, "db", shelf).await.unwrap());
+        let ids = take_back(&library, &folder, "db", shelf).await.unwrap();
+        assert_eq!(ids.len(), 3, "every source by its file name now");
+        assert!(ids.contains_key("Joins.md") && ids.contains_key("Summary.md"));
 
         let list = library
             .request("GET", "/projects/db/sources/texts", None)
@@ -692,10 +699,12 @@ mod tests {
         assert_eq!(list[2]["text"], "Tables, rows and columns.");
 
         let shelf = lay_out(&library, &folder, "db").await.unwrap();
-        assert!(
-            !take_back(&library, &folder, "db", shelf).await.unwrap(),
-            "nothing changed"
-        );
+        take_back(&library, &folder, "db", shelf).await.unwrap();
+        let again = library
+            .request("GET", "/projects/db/sources/texts", None)
+            .await
+            .unwrap();
+        assert_eq!(again, list, "nothing changed");
     }
 
     #[test]

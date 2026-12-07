@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
+    graph,
     knowledge::{self, Locks},
     library::Library,
 };
@@ -131,8 +132,13 @@ pub async fn send(
         Some(project) => knowledge::lay_out(library, &folder, project).await,
         None => None,
     };
+    let graph = match (message.project.as_deref(), &shelf) {
+        (Some(project), Some(shelf)) => graph::lay_out(library, &folder, project, shelf).await,
+        _ => None,
+    };
     let context = notes([
         shelf.as_ref().map(|shelf| knowledge::note(shelf, true)),
+        graph.as_ref().map(|_| graph::note()),
         files_note(&folder, &names),
     ]);
     let prompt = prompt(
@@ -159,20 +165,13 @@ pub async fn send(
     )
     .await;
     // What the agent changed is taken in even when its answer failed halfway.
-    let kept = match (message.project.as_deref(), shelf) {
-        (Some(project), Some(shelf)) => knowledge::take_back(library, &folder, project, shelf)
-            .await
-            .map(|_| ()),
-        _ => Ok(()),
+    let problems = match (message.project.as_deref(), shelf) {
+        (Some(project), Some(shelf)) => take_back(library, &folder, project, shelf, graph).await,
+        _ => Vec::new(),
     };
     let mut reply = reply?;
-    if let Err(error) = kept {
-        let _ = write!(
-            reply.text,
-            "
-
-*LearnShell couldn't save the changes to the knowledge base: {error}*"
-        );
+    for problem in problems {
+        let _ = write!(reply.text, "\n\n*LearnShell {problem}*");
     }
     // The answer goes to the chat the question went to, even if the learner started another since.
     let answer = json!({
@@ -182,6 +181,36 @@ pub async fn send(
         "model": message.model,
     });
     Sent::save(library, "/messages", answer, reply).await
+}
+
+/// Takes the agent's changes to the knowledge base and the idea graph back, and returns what went
+/// wrong, for the learner to read.
+async fn take_back(
+    library: &Library,
+    folder: &Path,
+    project: &str,
+    shelf: knowledge::Shelf,
+    graph: Option<graph::Laid>,
+) -> Vec<String> {
+    let ids = match knowledge::take_back(library, folder, project, shelf).await {
+        Ok(ids) => ids,
+        Err(error) => {
+            return vec![format!(
+                "couldn't save the changes to the knowledge base or the idea graph: {error}"
+            )];
+        }
+    };
+    let Some(graph) = graph else {
+        return Vec::new();
+    };
+    match graph::take_back(library, folder, project, graph, &ids).await {
+        Ok(unknown) if unknown.is_empty() => Vec::new(),
+        Ok(unknown) => vec![format!(
+            "left out sources the idea graph named that aren't in the knowledge base: {}",
+            unknown.join(", ")
+        )],
+        Err(error) => vec![format!("couldn't save the idea graph: {error}")],
+    }
 }
 
 /// One chat's own folder. It's made when the chat gets its first message.
@@ -584,6 +613,144 @@ mod tests {
             "both agents added a source"
         );
         assert!(sources[0]["text"].as_str().unwrap().contains("MANGO"));
+    }
+
+    /// Talks to the real agents, like the test above: each builds a graph from two lectures, then
+    /// reworks it for a practice exam.
+    #[tokio::test]
+    #[ignore = "starts the real agents"]
+    async fn real_agents_build_the_graph_and_work_in_a_practice_exam() {
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        let project = |id: &str| {
+            json!({ "id": id, "categoryId": "c1", "name": "Analysis", "icon": "function",
+                    "color": "#60a5fa", "goal": "Pass the exam", "exam": null })
+        };
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [project("claude"), project("codex")]
+            }))
+            .await
+            .unwrap();
+        let folders = Folders {
+            chats: app_dir.path().join("chats"),
+            pasted: app_dir.path().join("pasted"),
+        };
+        let locks = crate::knowledge::Locks::default();
+        for (agent, model, id) in [
+            (Agent::ClaudeCode, "haiku", "claude"),
+            (Agent::Codex, "gpt-6.2-astra", "codex"),
+        ] {
+            build_then_work_in_an_exam(&library, &folders, &locks, agent, model, id).await;
+        }
+    }
+
+    /// One agent builds a project's graph from two lectures, then works in a practice exam.
+    async fn build_then_work_in_an_exam(
+        library: &Library,
+        folders: &Folders,
+        locks: &crate::knowledge::Locks,
+        agent: Agent,
+        model: &str,
+        id: &str,
+    ) {
+        let sources = format!("/projects/{id}/sources");
+        let add =
+            |title: &str, text: &str| json!({ "title": title, "kind": "notes", "text": text });
+        for source in [
+            add(
+                "Lecture 1 Derivatives",
+                "The derivative f'(x) is the slope of f at x: the limit of (f(x+h)-f(x))/h. \
+                 Power rule: (x^n)' = n x^(n-1). (sin x)' = cos x.",
+            ),
+            add(
+                "Lecture 2 Chain rule",
+                "The chain rule differentiates a function inside a function: \
+                 (f(g(x)))' = f'(g(x)) g'(x). It needs derivatives first.",
+            ),
+        ] {
+            library
+                .request("POST", &sources, Some(&source))
+                .await
+                .unwrap();
+        }
+        let say = |text: &str| Message {
+            project: Some(id.into()),
+            chat: None,
+            text: text.into(),
+            agent,
+            model: model.into(),
+            files: Vec::new(),
+        };
+        let graph_path = crate::graph::graph_path(id);
+        send(
+            library,
+            folders,
+            locks,
+            say("Build the idea graph from the sources."),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let graph = library.request("GET", &graph_path, None).await.unwrap();
+        let ideas = graph["ideas"].as_array().unwrap();
+        assert!(ideas.len() >= 2, "{agent:?} built a graph: {graph}");
+        assert!(
+            ideas
+                .iter()
+                .all(|idea| !idea["sources"].as_array().unwrap().is_empty()),
+            "{agent:?} linked every idea to its sources: {graph}"
+        );
+        assert!(
+            ideas
+                .iter()
+                .any(|idea| !idea["buildsOn"].as_array().unwrap().is_empty()),
+            "{agent:?} linked ideas that build on others: {graph}"
+        );
+
+        let exam = add(
+            "Practice exam 2025",
+            "Each question has exactly one right answer.\n\n\
+             1. What is the derivative of sin(x^2)?\n(a) cos(x^2) (b) 2x cos(x^2) (c) 2x sin(x^2)\n\n\
+             2. What is the derivative of x^3?\n(a) 3x^2 (b) x^2 (c) 3x^3",
+        );
+        let exam = library
+            .request("POST", &sources, Some(&exam))
+            .await
+            .unwrap();
+        send(
+            library,
+            folders,
+            locks,
+            say("I added a practice exam. Work it into the graph."),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let graph = library.request("GET", &graph_path, None).await.unwrap();
+        let questions: Vec<&serde_json::Value> = graph["ideas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|idea| idea["questions"].as_array().unwrap())
+            .collect();
+        assert!(
+            questions.len() >= 2
+                && questions.iter().all(|question| {
+                    question["source"] == exam["id"]
+                        && question["format"].as_str().unwrap().contains("choice")
+                }),
+            "{agent:?} attached the exam's questions with their format: {graph}"
+        );
+        assert!(
+            graph["ideas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|idea| { idea["sources"].as_array().unwrap().contains(&exam["id"]) }),
+            "{agent:?} linked the exam to the ideas it tests: {graph}"
+        );
     }
 
     #[test]

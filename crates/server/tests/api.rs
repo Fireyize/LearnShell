@@ -621,13 +621,20 @@ async fn import_brings_the_graphs_along() {
     let (app, _dir) = server(None).await;
     let mut ml = project(&json!("c1"));
     ml["id"] = json!("ml");
+    let mut gradient = idea("gradient", "Gradient", &[]);
+    gradient["sources"] = json!(["s1"]);
+    gradient["questions"] = json!([{ "source": "s1", "format": "open", "text": "Why?" }]);
     let library = json!({
         "categories": [{ "id": "c1", "name": "University" }],
         "projects": [ml],
         "graphs": [{
             "projectId": "ml",
             "current": "gd",
-            "ideas": [idea("gradient", "Gradient", &[]), idea("gd", "Gradient descent", &["gradient"])]
+            "ideas": [gradient, idea("gd", "Gradient descent", &["gradient"])]
+        }],
+        "sources": [{
+            "id": "s1", "projectId": "ml", "title": "Lecture 1", "kind": "notes", "text": "Gradients.",
+            "position": 0, "createdAt": "2026-12-07T10:00:00Z", "updatedAt": "2026-12-07T10:00:00Z"
         }]
     });
     let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
@@ -635,6 +642,8 @@ async fn import_brings_the_graphs_along() {
     let (_, graphs) = call(&app, "GET", "/api/graphs", None, None).await;
     assert_eq!(graphs[0]["current"], "gd");
     assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
+    assert_eq!(graphs[0]["ideas"][0]["sources"], json!(["s1"]));
+    assert_eq!(graphs[0]["ideas"][0]["questions"][0]["source"], "s1");
 
     // A graph for a project that isn't there stops the whole import.
     let library = json!({
@@ -1048,51 +1057,81 @@ async fn a_project_keeps_its_sources_in_order() {
 }
 
 #[tokio::test]
-async fn each_idea_lists_the_sources_that_mention_it() {
+async fn ideas_keep_their_sources_and_practice_questions() {
     let (app, _dir) = server(None).await;
     two_projects(&app).await;
-    let graph = json!({ "ideas": [
-        idea("chain", "Chain rule", &[]),
-        idea("lonely", "Eigenvalues", &[]),
-    ] });
-    call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
     let mut ids = Vec::new();
-    for (title, text) in [
-        ("Lecture 1", "The chain rule. Use the Chain Rule twice."),
-        ("Lecture 2", "Nothing here, only an overchain rule."),
-        (
-            "Lecture 3",
-            "Chain rule again, and more chain rules, and the chain rule.",
-        ),
+    for (project, title) in [
+        ("ml", "Lecture 1"),
+        ("ml", "Mock exam"),
+        ("la", "Elsewhere"),
     ] {
         let (_, source) = call(
             &app,
             "POST",
-            "/api/projects/ml/sources",
+            &format!("/api/projects/{project}/sources"),
             None,
-            Some(json!({ "title": title, "kind": "notes", "text": text })),
+            Some(json!({ "title": title, "kind": "notes", "text": title })),
         )
         .await;
         ids.push(source["id"].as_str().unwrap().to_owned());
     }
-    let (status, found) = call(&app, "GET", "/api/projects/ml/sources/by-idea", None, None).await;
+    let mut chain = idea("chain", "Chain rule", &[]);
+    chain["sources"] = json!([ids[0], ids[1], ids[0]]);
+    chain["questions"] = json!([
+        { "source": ids[1], "format": "multiple choice, one right answer", "text": "What is (f∘g)'?" },
+        { "format": "open", "text": "Why does it work?" },
+    ]);
+    let graph = json!({ "ideas": [chain, idea("gd", "Gradient descent", &["chain"])] });
+    let (status, _) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
     assert_eq!(status, StatusCode::OK);
+
+    let (status, ml) = call(&app, "GET", "/api/projects/ml/graph", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ml["projectId"], "ml");
+    assert_eq!(ml["ideas"][0]["sources"], json!([ids[0], ids[1]]));
     assert_eq!(
-        found,
-        json!([{ "ideaId": "chain", "sources": [
-            { "sourceId": ids[2], "count": 3 },
-            { "sourceId": ids[0], "count": 2 },
-        ] }]),
-        "most mentions first, and an idea nothing mentions is left out"
+        ml["ideas"][0]["questions"],
+        json!([
+            { "source": ids[1], "format": "multiple choice, one right answer", "text": "What is (f∘g)'?" },
+            { "source": null, "format": "open", "text": "Why does it work?" },
+        ])
     );
-    let (status, _) = call(
+    assert_eq!(ml["ideas"][1]["sources"], json!([]));
+
+    // Deleting a source takes its links and its questions along.
+    call(
         &app,
-        "GET",
-        "/api/projects/none/sources/by-idea",
+        "DELETE",
+        &format!("/api/projects/ml/sources/{}", ids[1]),
         None,
         None,
     )
     .await;
+    let (_, ml) = call(&app, "GET", "/api/projects/ml/graph", None, None).await;
+    assert_eq!(ml["ideas"][0]["sources"], json!([ids[0]]));
+    assert_eq!(ml["ideas"][0]["questions"][0]["text"], "Why does it work?");
+    assert_eq!(ml["ideas"][0]["questions"].as_array().unwrap().len(), 1);
+
+    // Only the project's own sources can be named.
+    for source in [ids[2].as_str(), "nowhere"] {
+        let mut chain = idea("chain", "Chain rule", &[]);
+        chain["sources"] = json!([source]);
+        let graph = json!({ "ideas": [chain] });
+        let (status, _) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{source}");
+    }
+    let mut chain = idea("chain", "Chain rule", &[]);
+    chain["questions"] = json!([{ "format": "", "text": "Why?" }]);
+    let graph = json!({ "ideas": [chain] });
+    let (status, _) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a question needs its format"
+    );
+
+    let (status, _) = call(&app, "GET", "/api/projects/none/graph", None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 

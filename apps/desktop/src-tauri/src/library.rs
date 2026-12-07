@@ -297,6 +297,30 @@ impl Library {
         if !graphs.is_empty() {
             self.remote(&server, Method::GET, "/graphs", None).await?;
         }
+        // An older server would drop which sources each idea was built from, and its questions.
+        let linked = graphs.iter().find(|graph| {
+            graph["ideas"].as_array().into_iter().flatten().any(|idea| {
+                [&idea["sources"], &idea["questions"]]
+                    .iter()
+                    .any(|list| list.as_array().is_some_and(|list| !list.is_empty()))
+            })
+        });
+        if let Some(graph) = linked {
+            // The project isn't on the server yet, so its own "not found" is fine here.
+            let project = graph["projectId"].as_str().unwrap_or_default();
+            if let Err(error) = self
+                .remote(
+                    &server,
+                    Method::GET,
+                    &crate::graph::graph_path(project),
+                    None,
+                )
+                .await
+                && error == UPDATE_SERVER
+            {
+                return Err(error);
+            }
+        }
         let mut sources = Vec::new();
         for project in &projects {
             let path = format!("{}/texts", crate::knowledge::sources_path(id(project)?));
@@ -563,18 +587,20 @@ mod tests {
             )
             .await
             .unwrap();
+        let source = json!({ "title": "Lecture 1", "kind": "slides", "origin": "Lecture 1.pptx",
+                             "text": "Gradients." });
+        let source = library
+            .request("POST", "/projects/ml/sources", Some(&source))
+            .await
+            .unwrap();
         let graph = json!({ "current": "gd", "ideas": [
-            { "id": "gradient", "title": "Gradient", "icon": "compass", "state": "solid" },
+            { "id": "gradient", "title": "Gradient", "icon": "compass", "state": "solid",
+              "sources": [source["id"]],
+              "questions": [{ "source": source["id"], "format": "open", "text": "Why minus?" }] },
             { "id": "gd", "title": "Gradient descent", "icon": "mountain", "buildsOn": ["gradient"] }
         ]});
         library
             .request("PUT", "/projects/ml/graph", Some(&graph))
-            .await
-            .unwrap();
-        let source = json!({ "title": "Lecture 1", "kind": "slides", "origin": "Lecture 1.pptx",
-                             "text": "Gradients." });
-        library
-            .request("POST", "/projects/ml/sources", Some(&source))
             .await
             .unwrap();
     }
@@ -644,6 +670,12 @@ mod tests {
             .request("GET", "/projects/ml/sources/texts", None)
             .await
             .unwrap();
+        assert_eq!(
+            graphs[0]["ideas"][0]["sources"],
+            json!([sources[0]["id"]]),
+            "each idea's sources moved too"
+        );
+        assert_eq!(graphs[0]["ideas"][0]["questions"][0]["text"], "Why minus?");
         assert_eq!(
             sources[0]["text"], "Gradients.",
             "the knowledge base moved too"

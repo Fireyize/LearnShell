@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     chat::{self, Folders, Sent},
+    graph,
     knowledge::{self, Locks},
     library::Library,
 };
@@ -138,8 +139,8 @@ pub fn all_messages_path(project: &str) -> String {
     format!("/lessons/messages?project={}", chat::encoded(project))
 }
 
-/// How to teach, how LearnShell works, today's date, the project, the idea, and what the learner
-/// showed in the lessons on the ideas it builds on.
+/// How to teach, how LearnShell works, today's date, the project, the idea, what the learner
+/// showed in the lessons on the ideas it builds on, and what the idea is taught from.
 async fn instructions(library: &Library, request: &Request) -> Result<String, String> {
     let projects = library.request("GET", "/projects", None).await?;
     let project = projects
@@ -157,16 +158,21 @@ async fn instructions(library: &Library, request: &Request) -> Result<String, St
         chat::describe(project, today)
     );
     let _ = write!(text, "\n# This lesson\n\nThe idea: {}\n", request.lesson);
-    if request.builds_on.is_empty() {
-        return Ok(text);
+    if !request.builds_on.is_empty() {
+        let described: Vec<String> = request
+            .builds_on
+            .iter()
+            .map(|idea| format!("{} ({})", idea.title, idea.state))
+            .collect();
+        let _ = write!(text, "\nIt builds on: {}\n", described.join("; "));
+        text.push_str(&shown_on(library, request).await?);
     }
-    let described: Vec<String> = request
-        .builds_on
-        .iter()
-        .map(|idea| format!("{} ({})", idea.title, idea.state))
-        .collect();
-    let _ = write!(text, "\nIt builds on: {}\n", described.join("; "));
+    text.push_str(&material(library, request).await);
+    Ok(text)
+}
 
+/// What the learner showed in the lessons on the ideas this one builds on.
+async fn shown_on(library: &Library, request: &Request) -> Result<String, String> {
     let lessons = library
         .request("GET", &all_messages_path(&request.project), None)
         .await?;
@@ -178,14 +184,78 @@ async fn instructions(library: &Library, request: &Request) -> Result<String, St
             let _ = write!(shown, "\n## {}\n\n{}\n", idea.title, answers.join("\n\n"));
         }
     }
-    if !shown.is_empty() {
+    if shown.is_empty() {
+        return Ok(shown);
+    }
+    Ok(format!(
+        "\n# What the learner showed on the ideas it builds on\n\n\
+         Their answers in earlier lessons, each after the question it answered, oldest first.\n{shown}"
+    ))
+}
+
+/// The sources the idea was built from and its questions from practice exams, as the graph keeps
+/// them. Empty when it has none, or on a server from before ideas kept them.
+async fn material(library: &Library, request: &Request) -> String {
+    let Ok(graph) = library
+        .request("GET", &graph::graph_path(&request.project), None)
+        .await
+    else {
+        return String::new();
+    };
+    let Some(idea) = graph["ideas"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|idea| idea["title"] == request.lesson.as_str())
+    else {
+        return String::new();
+    };
+    let sources = library
+        .request("GET", &knowledge::sources_path(&request.project), None)
+        .await
+        .unwrap_or_default();
+    let title = |id: &Value| {
+        sources
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|source| !id.is_null() && source["id"] == *id)
+            .and_then(|source| source["title"].as_str())
+    };
+    let mut text = String::new();
+    let built_from: Vec<&str> = idea["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(title)
+        .collect();
+    if !built_from.is_empty() {
         let _ = write!(
             text,
-            "\n# What the learner showed on the ideas it builds on\n\n\
-             Their answers in earlier lessons, each after the question it answered, oldest first.\n{shown}"
+            "\n# What it's taught from\n\nThe sources in the knowledge base it was built from: {}\n",
+            built_from.join("; ")
         );
     }
-    Ok(text)
+    let questions = idea["questions"].as_array().map_or(&[][..], Vec::as_slice);
+    if !questions.is_empty() {
+        text.push_str(
+            "\n# Practice exam questions on it\n\nPrepare the learner for exactly these, and ask \
+             your own questions in the same format.\n",
+        );
+        for (number, question) in questions.iter().enumerate() {
+            let format = question["format"].as_str().unwrap_or_default();
+            let _ = write!(text, "\n## Question {} ({format}", number + 1);
+            if let Some(source) = title(&question["source"]) {
+                let _ = write!(text, "; from {source}");
+            }
+            let _ = write!(
+                text,
+                ")\n\n{}\n",
+                question["text"].as_str().unwrap_or_default()
+            );
+        }
+    }
+    text
 }
 
 /// The learner's answers in the lesson on `idea`, each after the question it answered, oldest
@@ -224,7 +294,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{Prerequisite, Request, answers_on, messages_path, send};
+    use super::{Prerequisite, Request, answers_on, material, messages_path, send};
     use crate::{chat::Folders, library::Library};
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
@@ -325,6 +395,56 @@ mod tests {
             answers_on(&messages, "Learning rate", 1_000),
             Vec::<String>::new()
         );
+    }
+
+    #[tokio::test]
+    async fn a_lesson_teaches_from_its_ideas_sources_and_exam_questions() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::open(dir.path()).await.unwrap();
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [{ "id": "db", "categoryId": "c1", "name": "Databases",
+                               "icon": "database", "color": "#22d3ee", "goal": "", "exam": null }]
+            }))
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for title in ["Lecture 2", "Mock exam"] {
+            let source = json!({ "title": title, "kind": "notes", "text": title });
+            let added = library
+                .request("POST", "/projects/db/sources", Some(&source))
+                .await
+                .unwrap();
+            ids.push(added["id"].clone());
+        }
+        let graph = json!({ "ideas": [
+            { "id": "keys", "title": "Keys", "icon": "key", "sources": ids,
+              "questions": [{ "source": ids[1], "format": "single choice",
+                              "text": "Which is a key?\n- A\n- B" }] },
+            { "id": "joins", "title": "Joins", "icon": "merge" }
+        ]});
+        library
+            .request("PUT", "/projects/db/graph", Some(&graph))
+            .await
+            .unwrap();
+        let request = |lesson: &str| Request {
+            project: "db".into(),
+            lesson: lesson.into(),
+            builds_on: Vec::new(),
+            text: None,
+            agent: Agent::ClaudeCode,
+            model: "haiku".into(),
+        };
+        assert_eq!(
+            material(&library, &request("Keys")).await,
+            "\n# What it's taught from\n\n\
+             The sources in the knowledge base it was built from: Lecture 2; Mock exam\n\
+             \n# Practice exam questions on it\n\n\
+             Prepare the learner for exactly these, and ask your own questions in the same format.\n\
+             \n## Question 1 (single choice; from Mock exam)\n\nWhich is a key?\n- A\n- B\n"
+        );
+        assert_eq!(material(&library, &request("Joins")).await, "");
     }
 
     #[test]

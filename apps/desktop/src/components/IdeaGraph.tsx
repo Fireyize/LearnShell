@@ -10,7 +10,7 @@ import "@xyflow/react/dist/style.css";
 import { useMemo, useRef, useState } from "react";
 import type { Idea, IdeaState, Project } from "../data/sample";
 import { Icon, type IconName } from "../icons/Icon";
-import type { Mention, Source } from "../lib/commands";
+import type { Source } from "../lib/commands";
 import { SOURCE_ICON } from "../lib/sourceKinds";
 
 const STATE_COLOR: Record<IdeaState, string> = {
@@ -32,8 +32,6 @@ const CARD_WIDTH = 256;
 interface IdeaGraphProps {
   project: Project;
   sources: Source[];
-  /** For each idea, the sources that mention it. */
-  byIdea: Record<string, Mention[]>;
   onOpenIdea: (idea: Idea) => void;
   /** Opens a source, marking `find` in it. */
   onOpenSource: (source: string, find: string) => void;
@@ -50,8 +48,10 @@ interface Hover {
  * The project's ideas as a graph: foundations at the bottom, each idea above what it builds on.
  * Hovering an idea shows which sources it comes from.
  */
-export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }: IdeaGraphProps) {
+export function IdeaGraph({ project, sources, onOpenIdea, onOpenSource }: IdeaGraphProps) {
   const { nodes, edges } = useMemo(() => layout(project), [project]);
+  // The graph starts over when an agent changes it, since its nodes are only read when it starts.
+  const shape = useMemo(() => JSON.stringify([project.id, project.ideas, project.edges]), [project]);
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -77,7 +77,7 @@ export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }
   return (
     <div ref={box} className="relative h-full">
       <ReactFlow
-        key={project.id}
+        key={shape}
         defaultNodes={nodes}
         defaultEdges={edges}
         nodeTypes={NODE_TYPES}
@@ -109,7 +109,6 @@ export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }
           key={hover.idea.id}
           hover={hover}
           sources={sources}
-          mentions={byIdea[hover.idea.id] ?? []}
           onEnter={() => window.clearTimeout(hideTimer.current)}
           onLeave={hide}
           onOpenSource={(source) => onOpenSource(source, hover.idea.label)}
@@ -122,19 +121,15 @@ export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }
 interface IdeaCardProps {
   hover: Hover;
   sources: Source[];
-  mentions: Mention[];
   onEnter: () => void;
   onLeave: () => void;
   onOpenSource: (source: string) => void;
 }
 
 /** The sources an idea comes from, shown while it's hovered. */
-function IdeaCard({ hover, sources, mentions, onEnter, onLeave, onOpenSource }: IdeaCardProps) {
+function IdeaCard({ hover, sources, onEnter, onLeave, onOpenSource }: IdeaCardProps) {
   const { idea } = hover;
-  const found = mentions.flatMap((mention) => {
-    const source = sources.find((candidate) => candidate.id === mention.sourceId);
-    return source ? [{ mention, source }] : [];
-  });
+  const found = (idea.sources ?? []).flatMap((id) => sources.filter((source) => source.id === id));
 
   return (
     <div
@@ -149,18 +144,17 @@ function IdeaCard({ hover, sources, mentions, onEnter, onLeave, onOpenSource }: 
       </p>
       <div className="mt-2.5 border-t border-line pt-2">
         {found.length === 0 ? (
-          <p className="text-faint">No source mentions it yet</p>
+          <p className="text-faint">No sources linked yet</p>
         ) : (
           <ul>
-            {found.map(({ mention, source }) => (
-              <li key={mention.sourceId}>
+            {found.map((source) => (
+              <li key={source.id}>
                 <button
-                  onClick={() => onOpenSource(mention.sourceId)}
+                  onClick={() => onOpenSource(source.id)}
                   className="-mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left text-muted transition-colors hover:bg-black hover:text-text"
                 >
                   <Icon name={SOURCE_ICON[source.kind]} className="size-4 shrink-0" color="var(--faint)" />
                   <span className="truncate">{source.title}</span>
-                  <span className="ml-auto shrink-0 text-xs text-faint tabular-nums">{mention.count}×</span>
                 </button>
               </li>
             ))}

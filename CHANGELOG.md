@@ -19,7 +19,9 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - The chat box grows upward as you write, up to almost half the window, and scrollbars are slim and dark everywhere.
 - A flame next to the token count lights up while the chat is cached: the agent's last answer read most of the chat from its cache, and the cache still lasts, so the next message costs far less.
 - Click a source to read all of it where the graph is; the back button or the mouse's back button returns to the graph. Deleting a source happens there and asks first.
-- Hover an idea to see which sources mention it; click one to open it with the idea marked. The server needs this version for it.
+- The project chat builds the idea graph from the knowledge base and keeps it up to date: the lectures set the order, ideas link across lectures where one needs another, and each idea remembers the sources it was built from. Hand it more sources later and it works them in. A practice exam is the strongest hint: the chat attaches each exam question to the ideas it tests, with its format, and adds ideas the graph lacks. The server needs this version for it.
+- Lessons teach from the sources their idea was built from, and practise for that idea's exam questions in the exam's format: multiple choice if the exam is, open questions if not.
+- Hover an idea to see the sources it was built from; click one to open it with the idea marked.
 
 ## [0.1.0] - 2026-12-06
 
