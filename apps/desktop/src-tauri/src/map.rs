@@ -27,7 +27,9 @@ const MAPS_DIR: &str = "maps";
 const SHAPE: &str = "{ \"current\": \"primary-key\", \"steps\": [\n  { \"id\": \"rows\", \"title\": \
                      \"A table holds rows\", \"state\": \"solid\", \"buildsOn\": [] },\n  { \"id\": \
                      \"primary-key\", \"title\": \"A primary key picks out one row\", \"state\": \
-                     \"new\", \"buildsOn\": [\"rows\"] }\n] }";
+                     \"new\", \"buildsOn\": [\"rows\"] },\n  { \"id\": \"goal\", \"title\": \
+                     \"Pick a primary key for a table\", \"state\": \"new\", \"buildsOn\": \
+                     [\"primary-key\"] }\n] }";
 
 /// What each field means, for the agents.
 const FIELDS: &str = "- `id`: short, lowercase, unique in the map. Keep the ids of steps that stay.\n\
@@ -36,7 +38,10 @@ const FIELDS: &str = "- `id`: short, lowercase, unique in the map. Keep the ids 
                       judged only from their own answers and reasoning, never from how sure they \
                       say they are.\n\
                       - `buildsOn`: the ids of the steps this one needs first.\n\
-                      - `current`: the id of the step being taught now.";
+                      - `current`: the id of the step being taught now.\n\
+                      The steps go in the order they're taught. The last one is the goal: what \
+                      the learner can do once the idea is learned, and the only step nothing \
+                      builds on.";
 
 /// Where one idea's map is read and written.
 pub fn map_path(project: &str, idea: &str) -> String {
@@ -90,7 +95,7 @@ pub fn lesson_note(map: &Value, project_folder: &Path) -> String {
          already knows up to the idea itself.\n\n",
     );
     if map["steps"].as_array().is_none_or(Vec::is_empty) {
-        note.push_str("It has no map yet.\n");
+        note.push_str("It has no map yet: write it in your first message, before you teach.\n");
     } else {
         let _ = writeln!(note, "{}", shown(map));
     }
@@ -112,7 +117,7 @@ pub async fn take_back_lesson(
     project: &str,
     idea: &str,
 ) -> Result<(), String> {
-    let Ok(text) = fs::read_to_string(scratch.join(LESSON_FILE)) else {
+    let Some(text) = chat::written_by_agent(&scratch.join(LESSON_FILE)) else {
         return Ok(());
     };
     let map: Value = serde_json::from_str(&text)
@@ -181,7 +186,7 @@ pub async fn take_back(library: &Library, folder: &Path, project: &str, laid: La
         ) else {
             continue;
         };
-        let Ok(text) = fs::read_to_string(&path) else {
+        let Some(text) = chat::written_by_agent(&path) else {
             continue;
         };
         let file = format!("{idea}.json");
@@ -240,7 +245,7 @@ mod tests {
             .await
             .unwrap();
         let note = lesson_note(&empty, dir.path());
-        assert!(note.contains("It has no map yet."), "{note}");
+        assert!(note.contains("It has no map yet"), "{note}");
         assert!(note.contains(&dir.path().display().to_string()), "{note}");
 
         let scratch = Scratch::new().unwrap();
@@ -249,10 +254,14 @@ mod tests {
             .unwrap();
         std::fs::write(
             scratch.folder.join("inner-map.json"),
-            r#"{ "current": "pk", "steps": [
+            // As Windows PowerShell writes it, with a byte order mark.
+            concat!(
+                "\u{feff}",
+                r#"{ "current": "pk", "steps": [
                 { "id": "rows", "title": "A table holds rows", "state": "solid" },
                 { "id": "pk", "title": "A primary key", "buildsOn": ["rows"] }
-            ] }"#,
+            ] }"#
+            ),
         )
         .unwrap();
         take_back_lesson(&library, &scratch.folder, "db", "keys")

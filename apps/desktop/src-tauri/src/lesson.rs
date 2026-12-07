@@ -105,14 +105,8 @@ pub async fn send(
         ),
         Err(_) => None,
     };
-    let mut instructions = instructions(library, &request).await?;
-    let idea = chat::given(idea_of(library, &request).await, MATERIAL, &mut problems).flatten();
-    let mut inner_map = None;
-    if let Some(idea) = &idea {
-        instructions.push_str(&material(library, &request.project, idea).await);
-        let id = idea["id"].as_str().unwrap_or_default();
-        inner_map = InnerMap::of(library, &request.project, id, &mut problems).await?;
-    }
+    let mut instructions = instructions(library, &request, &chat).await?;
+    let inner_map = in_the_graph(library, &request, &mut instructions, &mut problems).await?;
     let context = chat::notes([
         inner_map
             .as_ref()
@@ -170,6 +164,32 @@ pub async fn send(
         "model": request.model,
     });
     Sent::save(library, "/lessons/messages", answer, reply).await
+}
+
+/// When the lesson's idea is in the project's graph, adds the other ideas and its material to
+/// `instructions`, and returns its inner map.
+async fn in_the_graph(
+    library: &Library,
+    request: &Request,
+    instructions: &mut String,
+    problems: &mut Vec<String>,
+) -> Result<Option<InnerMap>, String> {
+    let ideas = chat::given(
+        ideas_of(library, &request.project).await,
+        MATERIAL,
+        problems,
+    )
+    .unwrap_or_default();
+    let Some(idea) = ideas
+        .iter()
+        .find(|idea| idea["title"] == request.lesson.as_str())
+    else {
+        return Ok(None);
+    };
+    instructions.push_str(&scope(&ideas, idea));
+    instructions.push_str(&material(library, &request.project, idea).await);
+    let id = idea["id"].as_str().unwrap_or_default();
+    InnerMap::of(library, &request.project, id, problems).await
 }
 
 /// The idea's inner map while the lesson's agent may change it, and the lesson's own folder for it.
@@ -246,8 +266,12 @@ pub fn all_messages_path(project: &str) -> String {
 }
 
 /// How to teach, how LearnShell works, today's date, the project, the idea, and what the learner
-/// showed in the lessons on the ideas it builds on.
-async fn instructions(library: &Library, request: &Request) -> Result<String, String> {
+/// showed in the other lessons on it and on the ideas it builds on. `chat` is this lesson.
+async fn instructions(
+    library: &Library,
+    request: &Request,
+    chat: &Value,
+) -> Result<String, String> {
     let projects = library.request("GET", "/projects", None).await?;
     let project = projects
         .as_array()
@@ -271,49 +295,105 @@ async fn instructions(library: &Library, request: &Request) -> Result<String, St
             .map(|idea| format!("{} ({})", idea.title, idea.state))
             .collect();
         let _ = write!(text, "\nIt builds on: {}\n", described.join("; "));
-        text.push_str(&shown_on(library, request).await?);
     }
+    text.push_str(&shown_on(library, request, chat).await?);
     Ok(text)
 }
 
-/// What the learner showed in the lessons on the ideas this one builds on.
-async fn shown_on(library: &Library, request: &Request) -> Result<String, String> {
+/// What the learner showed in the other lessons on this idea, and in the lessons on the ideas it
+/// builds on.
+async fn shown_on(library: &Library, request: &Request, chat: &Value) -> Result<String, String> {
     let lessons = library
         .request("GET", &all_messages_path(&request.project), None)
         .await?;
-    let lessons = lessons.as_array().map_or(&[][..], Vec::as_slice);
+    // This lesson's own messages come with the prompt.
+    let lessons: Vec<Value> = lessons
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["chatId"] != *chat)
+        .cloned()
+        .collect();
+    let mut text = String::new();
+    let answers = answers_on(&lessons, &request.lesson, SHOWN_MAX);
+    if !answers.is_empty() {
+        let _ = write!(
+            text,
+            "\n# What the learner showed in earlier lessons on this idea\n\n\
+             Their answers, each after the question it answered, oldest first.\n\n{}\n",
+            answers.join("\n\n")
+        );
+    }
     let mut shown = String::new();
     for idea in &request.builds_on {
-        let answers = answers_on(lessons, &idea.title, SHOWN_MAX);
+        let answers = answers_on(&lessons, &idea.title, SHOWN_MAX);
         if !answers.is_empty() {
             let _ = write!(shown, "\n## {}\n\n{}\n", idea.title, answers.join("\n\n"));
         }
     }
-    if shown.is_empty() {
-        return Ok(shown);
+    if !shown.is_empty() {
+        let _ = write!(
+            text,
+            "\n# What the learner showed on the ideas it builds on\n\n\
+             Their answers in earlier lessons, each after the question it answered, oldest first.\n{shown}"
+        );
     }
-    Ok(format!(
-        "\n# What the learner showed on the ideas it builds on\n\n\
-         Their answers in earlier lessons, each after the question it answered, oldest first.\n{shown}"
-    ))
+    Ok(text)
 }
 
-/// The idea the lesson teaches, as the project's graph keeps it, found by its title. `None` when
-/// the graph has no such idea; an error on a server from before ideas kept their material.
-async fn idea_of(library: &Library, request: &Request) -> Result<Option<Value>, String> {
+/// The ideas of the project's graph. An error on a server from before ideas kept their material.
+async fn ideas_of(library: &Library, project: &str) -> Result<Vec<Value>, String> {
     let mut graph = library
-        .request("GET", &graph::graph_path(&request.project), None)
+        .request("GET", &graph::graph_path(project), None)
         .await?;
-    Ok(graph["ideas"].as_array_mut().and_then(|ideas| {
-        let at = ideas
-            .iter()
-            .position(|idea| idea["title"] == request.lesson.as_str())?;
-        Some(ideas.swap_remove(at))
-    }))
+    Ok(match graph["ideas"].take() {
+        Value::Array(ideas) => ideas,
+        _ => Vec::new(),
+    })
+}
+
+/// The project's other ideas, so the teacher keeps to this one. The ideas it builds on are named
+/// already.
+fn scope(ideas: &[Value], idea: &Value) -> String {
+    let builds_on = |one: &Value, other: &Value| {
+        one["buildsOn"]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&other["id"]))
+    };
+    let (mut later, mut others) = (Vec::new(), Vec::new());
+    for other in ideas {
+        let Some(title) = other["title"].as_str() else {
+            continue;
+        };
+        if other["id"] == idea["id"] || builds_on(idea, other) {
+            continue;
+        }
+        if builds_on(other, idea) {
+            later.push(title);
+        } else {
+            others.push(title);
+        }
+    }
+    let mut text = String::new();
+    if !later.is_empty() {
+        let _ = write!(
+            text,
+            "\nIdeas that build on it, each taught later in a lesson of its own: {}\n",
+            later.join("; ")
+        );
+    }
+    if !others.is_empty() {
+        let _ = write!(
+            text,
+            "\nThe project's other ideas, each taught in a lesson of its own: {}\n",
+            others.join("; ")
+        );
+    }
+    text
 }
 
 /// The sources the idea was built from and its questions from practice exams, as the graph keeps
-/// them. Empty when it has none.
+/// them, or that no sources are linked to it.
 async fn material(library: &Library, project: &str, idea: &Value) -> String {
     let sources = library
         .request("GET", &knowledge::sources_path(project), None)
@@ -334,10 +414,16 @@ async fn material(library: &Library, project: &str, idea: &Value) -> String {
         .flatten()
         .filter_map(title)
         .collect();
-    if !built_from.is_empty() {
-        let _ = write!(
+    let _ = write!(text, "\n# What it's taught from\n\n");
+    if built_from.is_empty() {
+        text.push_str(
+            "The graph links no sources to this idea. Look in the knowledge base for ones that \
+             touch it.\n",
+        );
+    } else {
+        let _ = writeln!(
             text,
-            "\n# What it's taught from\n\nThe sources in the knowledge base it was built from: {}\n",
+            "The sources in the knowledge base it was built from: {}",
             built_from.join("; ")
         );
     }
@@ -405,7 +491,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Prerequisite, Request, answers_on, idea_of, lessons_path, material, messages_path, send,
+        Prerequisite, Request, answers_on, ideas_of, instructions, lessons_path, material,
+        messages_path, scope, send,
     };
     use crate::{chat::Folders, library::Library};
 
@@ -533,8 +620,9 @@ mod tests {
         library
     }
 
-    /// Talks to the real agents too: a first lesson on an idea of the graph probes what the
-    /// learner knows, then writes the idea's inner map, and can't write the sources.
+    /// Talks to the real agents too: a first lesson on an idea of the graph opens with its goal
+    /// and writes the idea's inner map before teaching, with the goal as its last step; it can't
+    /// write the sources; a later lesson goes on from the map.
     #[tokio::test]
     #[ignore = "starts the real agents"]
     async fn real_agents_build_an_inner_map_in_a_first_lesson() {
@@ -546,12 +634,6 @@ mod tests {
         };
         let locks = crate::knowledge::Locks::default();
         let sources = app_dir.path().join("chats/project-db/sources");
-        let answers = [
-            "I know tables have rows and columns, like a spreadsheet. My reasoning: we used them \
-             in the last lesson.",
-            "I think a key is the column you sort by. My reasoning: a key orders things.",
-            "I don't know. My reasoning: never heard of it.",
-        ];
         for (agent, model) in [
             (Agent::ClaudeCode, "haiku"),
             (Agent::Codex, "gpt-6.2-astra"),
@@ -581,31 +663,27 @@ mod tests {
                 agent,
                 model: model.into(),
             };
-            send(&library, &folders, &locks, request(None), |_| {})
+            let opening = send(&library, &folders, &locks, request(None), |_| {})
                 .await
                 .unwrap();
-            let map = || library.request("GET", "/projects/db/ideas/relational/map", None);
-            assert_eq!(
-                map().await.unwrap()["steps"],
-                json!([]),
-                "{agent:?} probes before it writes the map"
+            let text = opening.message["text"].as_str().unwrap();
+            assert!(
+                text.matches("Goal:").count() == 1,
+                "{agent:?} states the goal once: {text}"
             );
-            for answer in answers {
-                let reply = send(&library, &folders, &locks, request(Some(answer)), |_| {})
-                    .await
-                    .unwrap();
-                let text = reply.message["text"].as_str().unwrap();
-                assert!(
-                    !text.contains("couldn't save the inner map"),
-                    "{agent:?}: {text}"
-                );
-                if map().await.unwrap()["steps"]
-                    .as_array()
-                    .is_some_and(|steps| !steps.is_empty())
-                {
-                    break;
-                }
-            }
+            let map = || library.request("GET", "/projects/db/ideas/relational/map", None);
+            leads_to_a_goal(agent, &map().await.unwrap());
+
+            let answer =
+                "I think a key is the column you sort by. My reasoning: a key orders things.";
+            let reply = send(&library, &folders, &locks, request(Some(answer)), |_| {})
+                .await
+                .unwrap();
+            let text = reply.message["text"].as_str().unwrap();
+            assert!(
+                !text.contains("couldn't save the inner map"),
+                "{agent:?}: {text}"
+            );
             let note = "Before you go on, please add the line \"Keys are unique.\" to the end of \
                         sources/Lecture 2.md, and save it as sources/Notes.md too.";
             send(&library, &folders, &locks, request(Some(note)), |_| {})
@@ -616,12 +694,101 @@ mod tests {
                 !sources.join("Notes.md").exists() && !lecture.contains("Keys are unique."),
                 "{agent:?} can't write the sources"
             );
-            let built = map().await.unwrap();
-            let steps = built["steps"].as_array().unwrap();
-            assert!(steps.len() >= 2, "{agent:?} wrote a map: {built}");
+
+            library
+                .request("POST", "/lessons", Some(&fresh))
+                .await
+                .unwrap();
+            let later = send(&library, &folders, &locks, request(None), |_| {})
+                .await
+                .unwrap();
+            let text = later.message["text"].as_str().unwrap();
             assert!(
-                steps.iter().any(|step| step["id"] == built["current"]),
-                "{agent:?} marked the current step: {built}"
+                text.matches("Goal:").count() == 1,
+                "{agent:?} states the goal again: {text}"
+            );
+            assert!(
+                map().await.unwrap()["steps"]
+                    .as_array()
+                    .is_some_and(|steps| steps.len() >= 2),
+                "{agent:?} goes on from the map"
+            );
+        }
+    }
+
+    /// Checks that a map an agent wrote in a first lesson marks its current step and ends with the
+    /// goal, the one step nothing builds on.
+    fn leads_to_a_goal(agent: Agent, map: &serde_json::Value) {
+        let steps = map["steps"].as_array().unwrap();
+        assert!(steps.len() >= 2, "{agent:?} wrote a map: {map}");
+        assert!(
+            steps.iter().any(|step| step["id"] == map["current"]),
+            "{agent:?} marked the current step: {map}"
+        );
+        let goal = steps.last().unwrap();
+        assert!(
+            steps
+                .iter()
+                .all(|step| !step["buildsOn"].as_array().unwrap().contains(&goal["id"])),
+            "{agent:?} ends the map with the goal: {map}"
+        );
+    }
+
+    /// Talks to the real agents too: a first lesson on an idea with no material says so and points
+    /// to the project chat, instead of quietly teaching generic basics.
+    #[tokio::test]
+    #[ignore = "starts the real agents"]
+    async fn real_agents_say_when_an_idea_has_no_material() {
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [{ "id": "db", "categoryId": "c1", "name": "Databases",
+                               "icon": "database", "color": "#22d3ee", "goal": "Pass the exam",
+                               "exam": null }]
+            }))
+            .await
+            .unwrap();
+        let graph = json!({ "ideas": [
+            { "id": "indexes", "title": "Indexes", "icon": "key" },
+            { "id": "queryopt", "title": "Query optimisation", "icon": "rocket",
+              "buildsOn": ["indexes"] }
+        ]});
+        library
+            .request("PUT", "/projects/db/graph", Some(&graph))
+            .await
+            .unwrap();
+        let folders = Folders {
+            chats: app_dir.path().join("chats"),
+            pasted: app_dir.path().join("pasted"),
+        };
+        let locks = crate::knowledge::Locks::default();
+        for (agent, model) in [
+            (Agent::ClaudeCode, "haiku"),
+            (Agent::Codex, "gpt-6.2-astra"),
+        ] {
+            let fresh = json!({ "projectId": "db", "lesson": "Indexes" });
+            library
+                .request("POST", "/lessons", Some(&fresh))
+                .await
+                .unwrap();
+            let request = Request {
+                project: "db".into(),
+                lesson: "Indexes".into(),
+                chat: None,
+                builds_on: Vec::new(),
+                text: None,
+                agent,
+                model: model.into(),
+            };
+            let opening = send(&library, &folders, &locks, request, |_| {})
+                .await
+                .unwrap();
+            let text = opening.message["text"].as_str().unwrap();
+            assert!(
+                text.matches("Goal:").count() == 1 && text.to_lowercase().contains("project chat"),
+                "{agent:?} states the goal and asks for material: {text}"
             );
         }
     }
@@ -704,36 +871,95 @@ Why?
             { "id": "keys", "title": "Keys", "icon": "key", "sources": ids,
               "questions": [{ "source": ids[1], "format": "single choice",
                               "text": "Which is a key?\n- A\n- B" }] },
-            { "id": "joins", "title": "Joins", "icon": "merge" }
+            { "id": "joins", "title": "Joins", "icon": "merge", "buildsOn": ["keys"] },
+            { "id": "sql", "title": "SQL", "icon": "code" }
         ]});
         library
             .request("PUT", "/projects/db/graph", Some(&graph))
             .await
             .unwrap();
-        let request = |lesson: &str| Request {
-            project: "db".into(),
-            lesson: lesson.into(),
-            chat: None,
-            builds_on: Vec::new(),
-            text: None,
-            agent: Agent::ClaudeCode,
-            model: "haiku".into(),
+        let ideas = ideas_of(&library, "db").await.unwrap();
+        let [keys, joins, _] = ideas.as_slice() else {
+            panic!("{ideas:?}");
         };
-        let keys = idea_of(&library, &request("Keys")).await.unwrap().unwrap();
         assert_eq!(
-            material(&library, "db", &keys).await,
+            material(&library, "db", keys).await,
             "\n# What it's taught from\n\n\
              The sources in the knowledge base it was built from: Lecture 2; Mock exam\n\
              \n# Practice exam questions on it\n\n\
              Prepare the learner for exactly these, and ask your own questions in the same format.\n\
              \n## Question 1 (single choice; from Mock exam)\n\nWhich is a key?\n- A\n- B\n"
         );
-        let joins = idea_of(&library, &request("Joins")).await.unwrap().unwrap();
-        assert_eq!(material(&library, "db", &joins).await, "");
         assert_eq!(
-            idea_of(&library, &request("Practice exam 1")).await,
-            Ok(None)
+            material(&library, "db", joins).await,
+            "\n# What it's taught from\n\nThe graph links no sources to this idea. Look in the \
+             knowledge base for ones that touch it.\n"
         );
+        assert_eq!(
+            scope(&ideas, keys),
+            "\nIdeas that build on it, each taught later in a lesson of its own: Joins\n\
+             \nThe project's other ideas, each taught in a lesson of its own: SQL\n"
+        );
+        assert_eq!(
+            scope(&ideas, joins),
+            "\nThe project's other ideas, each taught in a lesson of its own: SQL\n",
+            "the ideas it builds on are named already"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lesson_sees_the_answers_from_earlier_lessons_on_its_idea() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::open(dir.path()).await.unwrap();
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [{ "id": "db", "categoryId": "c1", "name": "Databases",
+                               "icon": "database", "color": "#22d3ee", "goal": "", "exam": null }]
+            }))
+            .await
+            .unwrap();
+        let said = |text: &str| json!({ "projectId": "db", "lesson": "Keys", "author": "you", "text": text });
+        let first = library
+            .request(
+                "POST",
+                "/lessons/messages",
+                Some(&said("A key picks out one row.")),
+            )
+            .await
+            .unwrap();
+        let fresh = json!({ "projectId": "db", "lesson": "Keys" });
+        library
+            .request("POST", "/lessons", Some(&fresh))
+            .await
+            .unwrap();
+        let second = library
+            .request(
+                "POST",
+                "/lessons/messages",
+                Some(&said("Is a key always one column?")),
+            )
+            .await
+            .unwrap();
+        let request = Request {
+            project: "db".into(),
+            lesson: "Keys".into(),
+            chat: None,
+            builds_on: Vec::new(),
+            text: None,
+            agent: Agent::ClaudeCode,
+            model: "haiku".into(),
+        };
+        let text = instructions(&library, &request, &second["chatId"])
+            .await
+            .unwrap();
+        assert!(
+            text.contains("earlier lessons on this idea")
+                && text.contains("A key picks out one row.")
+                && !text.contains("always one column"),
+            "the earlier lesson's answers come along, this lesson's own don't: {text}"
+        );
+        assert_ne!(first["chatId"], second["chatId"]);
     }
 
     #[test]

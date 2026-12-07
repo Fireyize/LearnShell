@@ -273,6 +273,16 @@ pub(crate) fn given<T>(
     .ok()
 }
 
+/// A file an agent wrote, without the byte order mark Windows PowerShell writes first, which JSON
+/// doesn't allow. `None` when there's no such file.
+pub(crate) fn written_by_agent(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    Some(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    })
+}
+
 /// One chat's own folder. It's made when the chat gets its first message.
 pub(crate) fn chat_folder(chats: &Path, project: Option<&str>) -> PathBuf {
     chats.join(match project {

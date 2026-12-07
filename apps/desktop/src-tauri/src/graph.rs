@@ -161,7 +161,7 @@ pub async fn take_back(
     laid: Laid,
     ids: &HashMap<String, String>,
 ) -> Result<Vec<String>, String> {
-    let Ok(text) = fs::read_to_string(folder.join(GRAPH_FILE)) else {
+    let Some(text) = chat::written_by_agent(&folder.join(GRAPH_FILE)) else {
         return Ok(Vec::new());
     };
     if text == laid.text {

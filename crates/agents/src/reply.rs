@@ -296,7 +296,10 @@ fn instructions_file() -> PathBuf {
 /// Builds the answer from the agent's JSON lines.
 struct Answer {
     agent: Agent,
+    /// Everything written so far, as it was shown.
     text: String,
+    /// Where in `text` Codex's answer starts: after its last tool.
+    starts_at: usize,
     /// Claude Code's final word: the answer, or why there is none.
     result: Option<Result<String, String>>,
     /// Why Codex stopped, if it failed.
@@ -313,6 +316,7 @@ impl Answer {
         Self {
             agent,
             text: String::new(),
+            starts_at: 0,
             result: None,
             failure: None,
             tokens: None,
@@ -393,6 +397,16 @@ impl Answer {
         {
             self.steps.push(step);
         }
+        // What it wrote before using a tool was a note on what it's about to do, not the answer,
+        // like the text Claude Code's result leaves out. It still shows while the answer arrives.
+        if (kind == "item.started" || kind == "item.completed")
+            && !matches!(
+                event["item"]["type"].as_str(),
+                Some("agent_message" | "reasoning" | "error")
+            )
+        {
+            self.starts_at = self.text.len();
+        }
         match kind {
             "item.completed" if event["item"]["type"] == "agent_message" => {
                 let text = event["item"]["text"].as_str()?;
@@ -426,14 +440,22 @@ impl Answer {
     }
 
     /// The whole answer once the agent has stopped. `errors` is what it wrote to its error output.
-    fn finish(self, errors: &str) -> Result<Reply, String> {
+    fn finish(mut self, errors: &str) -> Result<Reply, String> {
         if let Some(failure) = self.failure {
             return Err(failure);
         }
         let answer = match self.result {
             Some(Ok(text)) if !text.trim().is_empty() => Ok(text),
             Some(Err(error)) => Err(error),
-            _ if !self.text.trim().is_empty() => Ok(self.text),
+            _ if !self.text.trim().is_empty() => {
+                // With nothing written after its last tool, what came before is the answer.
+                let after = self.text.split_off(self.starts_at);
+                Ok(if after.trim().is_empty() {
+                    self.text
+                } else {
+                    after
+                })
+            }
             _ => Err(last_lines(errors).unwrap_or_else(|| "it stopped without an answer".into())),
         };
         answer.map(|text| Reply {
@@ -729,6 +751,31 @@ mod tests {
         let reply = answer.finish("WARNING: noise").unwrap();
         assert_eq!(reply.text, "First.\n\nSecond.");
         assert_eq!(reply.tokens, Some(18_662));
+
+        let (pieces, answer) = read_all(
+            Agent::Codex,
+            &[
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"I'll read the notes."}}"#,
+                r#"{"type":"item.started","item":{"type":"command_execution","command":"cat notes.md"}}"#,
+                r#"{"type":"item.completed","item":{"type":"command_execution","command":"cat notes.md"}}"#,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"The answer."}}"#,
+            ],
+        );
+        assert_eq!(pieces, ["I'll read the notes.", "\n\nThe answer."]);
+        let reply = answer.finish("").unwrap();
+        assert_eq!(
+            reply.text, "The answer.",
+            "a note before a tool isn't the answer"
+        );
+
+        let (_, answer) = read_all(
+            Agent::Codex,
+            &[
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"The answer."}}"#,
+                r#"{"type":"item.completed","item":{"type":"file_change","changes":[]}}"#,
+            ],
+        );
+        assert_eq!(answer.finish("").unwrap().text, "The answer.");
 
         let (_, failed) = read_all(
             Agent::Codex,
