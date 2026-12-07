@@ -51,6 +51,28 @@ pub struct Reply {
     pub tokens: Option<u64>,
     /// How much of the week's limit is used, if the agent said.
     pub week: Option<Week>,
+    /// How much of the turn's input came from the agent's cache, if it said.
+    pub cache: Option<Cache>,
+}
+
+/// How much of a turn's input the agent read from its cache, which costs far less than new input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cache {
+    pub input: u64,
+    pub cached: u64,
+    /// How long the agent keeps its cache after the turn, in seconds, if it said.
+    pub ttl: Option<u64>,
+}
+
+/// What the agent sends while it answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Progress {
+    /// The next piece of the answer.
+    Text(String),
+    /// What it's doing now, like "Searching the web: B-tree indexes".
+    Step(String),
 }
 
 /// A model to pick under the chat box.
@@ -61,13 +83,17 @@ pub struct Model {
     pub name: String,
 }
 
-/// Sends `turn` and calls `on_text` with each piece of the answer as it arrives. Returns the whole
-/// answer with what it cost, or a message that says what went wrong.
+/// Sends `turn` and calls `on_progress` with each piece of the answer and each step the agent takes,
+/// as they arrive. Returns the whole answer with what it cost, or a message that says what went
+/// wrong.
 ///
 /// # Errors
 /// If the agent isn't installed, can't start, or answers with an error, for example because it
 /// isn't signed in.
-pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Reply, String> {
+pub async fn reply(
+    turn: &Turn<'_>,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<Reply, String> {
     let name = turn.agent.name();
     let program =
         which::which(turn.agent.program()).map_err(|_| format!("{name} isn't installed"))?;
@@ -102,7 +128,7 @@ pub async fn reply(turn: &Turn<'_>, mut on_text: impl FnMut(&str)) -> Result<Rep
         }
     };
 
-    let answer = run(command, turn.folder, &prompt, turn.agent, &mut on_text).await;
+    let answer = run(command, turn.folder, &prompt, turn.agent, &mut on_progress).await;
     if let Some(file) = instructions_file {
         let _ = tokio::fs::remove_file(file).await;
     }
@@ -114,7 +140,7 @@ async fn run(
     folder: &Path,
     prompt: &str,
     agent: Agent,
-    on_text: &mut impl FnMut(&str),
+    on_progress: &mut impl FnMut(Progress),
 ) -> Result<Reply, String> {
     command
         .current_dir(folder)
@@ -146,13 +172,21 @@ async fn run(
     let stdout = child.stdout.take().ok_or("couldn't read the answer")?;
     let mut lines = BufReader::new(stdout).lines();
     let mut answer = Answer::new(agent);
+    let mut last_step = String::new();
     while let Some(line) = lines
         .next_line()
         .await
         .map_err(|error| format!("couldn't read the answer: {error}"))?
     {
         if let Some(text) = answer.read(&line) {
-            on_text(&text);
+            on_progress(Progress::Text(text));
+        }
+        // A search may say what it looks for both when it starts and when it ends.
+        for step in answer.steps.drain(..) {
+            if step != last_step {
+                last_step.clone_from(&step);
+                on_progress(Progress::Step(step));
+            }
         }
     }
     let _ = child.wait().await;
@@ -250,6 +284,9 @@ struct Answer {
     failure: Option<String>,
     tokens: Option<u64>,
     week: Option<Week>,
+    cache: Option<Cache>,
+    /// Steps taken since they were last passed on.
+    steps: Vec<String>,
 }
 
 impl Answer {
@@ -261,6 +298,8 @@ impl Answer {
             failure: None,
             tokens: None,
             week: None,
+            cache: None,
+            steps: Vec::new(),
         }
     }
 
@@ -292,12 +331,26 @@ impl Answer {
                     _ => None,
                 }
             }
+            // The whole message once it's written: the tools it calls, with what they're given.
+            "assistant" => {
+                let content = event["message"]["content"].as_array()?;
+                self.steps.extend(
+                    content
+                        .iter()
+                        .filter(|block| block["type"] == "tool_use")
+                        .filter_map(|block| {
+                            Some(claude_step(block["name"].as_str()?, &block["input"]))
+                        }),
+                );
+                None
+            }
             "rate_limit_event" => {
                 self.week = usage::claude_week(event).or(self.week);
                 None
             }
             "result" => {
                 self.tokens = claude_tokens(&event["usage"]);
+                self.cache = claude_cache(&event["usage"]);
                 let text = event["result"].as_str().unwrap_or_default().to_owned();
                 self.result = Some(if event["is_error"] == true {
                     Err(if text.is_empty() {
@@ -315,7 +368,13 @@ impl Answer {
     }
 
     fn read_codex(&mut self, event: &Value) -> Option<String> {
-        match event["type"].as_str()? {
+        let kind = event["type"].as_str()?;
+        if (kind == "item.started" || kind == "item.completed")
+            && let Some(step) = codex_step(kind, &event["item"])
+        {
+            self.steps.push(step);
+        }
+        match kind {
             "item.completed" if event["item"]["type"] == "agent_message" => {
                 let text = event["item"]["text"].as_str()?;
                 Some(if self.text.is_empty() {
@@ -326,10 +385,13 @@ impl Answer {
             }
             "turn.completed" => {
                 let usage = &event["usage"];
-                self.tokens = Some(
-                    usage["input_tokens"].as_u64().unwrap_or(0)
-                        + usage["output_tokens"].as_u64().unwrap_or(0),
-                );
+                let input = usage["input_tokens"].as_u64().unwrap_or(0);
+                self.tokens = Some(input + usage["output_tokens"].as_u64().unwrap_or(0));
+                self.cache = (input > 0).then(|| Cache {
+                    input,
+                    cached: usage["cached_input_tokens"].as_u64().unwrap_or(0),
+                    ttl: None,
+                });
                 None
             }
             "turn.failed" => {
@@ -359,6 +421,7 @@ impl Answer {
             text: text.trim().to_owned(),
             tokens: self.tokens,
             week: self.week,
+            cache: self.cache,
         })
     }
 }
@@ -379,6 +442,101 @@ fn claude_tokens(usage: &Value) -> Option<u64> {
     .iter()
     .sum();
     (tokens > 0).then_some(tokens)
+}
+
+/// How much of Claude Code's last request came from its cache, and how long the cache it wrote lasts.
+fn claude_cache(usage: &Value) -> Option<Cache> {
+    let last = usage["iterations"]
+        .as_array()
+        .and_then(|iterations| iterations.last())
+        .unwrap_or(usage);
+    let count = |key: &str| last[key].as_u64().unwrap_or(0);
+    let cached = count("cache_read_input_tokens");
+    let input = count("input_tokens") + count("cache_creation_input_tokens") + cached;
+    let written = |ttl: &str| {
+        [last, usage]
+            .iter()
+            .any(|usage| usage["cache_creation"][ttl].as_u64().unwrap_or(0) > 0)
+    };
+    let ttl = if written("ephemeral_1h_input_tokens") {
+        Some(3600)
+    } else if written("ephemeral_5m_input_tokens") {
+        Some(300)
+    } else {
+        None
+    };
+    (input > 0).then_some(Cache { input, cached, ttl })
+}
+
+/// A step to show for one of Claude Code's tool calls.
+fn claude_step(tool: &str, input: &Value) -> String {
+    let text = |key: &str| input[key].as_str().unwrap_or_default();
+    let step = match tool {
+        "WebSearch" => format!("Searching the web: {}", text("query")),
+        "WebFetch" => format!("Reading {}", text("url")),
+        "Read" => format!("Reading {}", file_name(text("file_path"))),
+        "Write" => format!("Writing {}", file_name(text("file_path"))),
+        "Edit" => format!("Editing {}", file_name(text("file_path"))),
+        "Glob" | "Grep" => "Looking through its files".to_owned(),
+        _ => format!("Using {tool}"),
+    };
+    short(&step)
+}
+
+/// A step to show for one of Codex's items, as it starts or ends.
+fn codex_step(event: &str, item: &Value) -> Option<String> {
+    let started = event == "item.started";
+    let step = match item["type"].as_str()? {
+        "web_search" => {
+            let query = item["query"].as_str().filter(|query| !query.is_empty())?;
+            format!("Searching the web: {query}")
+        }
+        "command_execution" if started => {
+            format!("Running {}", inner_command(item["command"].as_str()?))
+        }
+        "file_change" => {
+            let names: Vec<&str> = item["changes"]
+                .as_array()?
+                .iter()
+                .filter_map(|change| change["path"].as_str().map(file_name))
+                .collect();
+            format!("Writing {}", names.join(", "))
+        }
+        // Its thinking starts with a bold line that sums it up.
+        "reasoning" if !started => {
+            let first = item["text"]
+                .as_str()?
+                .lines()
+                .find(|line| !line.trim().is_empty())?;
+            first.trim().trim_matches('*').trim().to_owned()
+        }
+        _ => return None,
+    };
+    Some(short(&step))
+}
+
+/// The command inside a shell's `-Command '…'` or `-c '…'`, which says what it does.
+fn inner_command(command: &str) -> &str {
+    [" -Command ", " -c "]
+        .iter()
+        .find_map(|flag| command.split_once(flag).map(|(_, inner)| inner))
+        .unwrap_or(command)
+        .trim()
+        .trim_matches(['\'', '"'])
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// One line of at most 120 characters.
+fn short(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() <= 120 {
+        line.to_owned()
+    } else {
+        format!("{}…", line.chars().take(119).collect::<String>())
+    }
 }
 
 /// The end of an error output, which usually says what went wrong.
@@ -482,6 +640,46 @@ mod tests {
             "the last request held the whole turn"
         );
         assert_eq!(reply.week.unwrap().resets_at, Some(7));
+    }
+
+    #[test]
+    fn steps_say_what_the_agent_does() {
+        let (_, mut claude) = read_all(
+            Agent::ClaudeCode,
+            &[
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"WebSearch","input":{"query":"B-tree index"}},{"type":"tool_use","name":"Read","input":{"file_path":"C:/chat/sources/Joins.md"}}]}}"#,
+                r#"{"type":"result","is_error":false,"result":"Done","usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":10,"ephemeral_5m_input_tokens":0}}}"#,
+            ],
+        );
+        assert_eq!(
+            std::mem::take(&mut claude.steps),
+            ["Searching the web: B-tree index", "Reading Joins.md"]
+        );
+        let cache = claude.finish("").unwrap().cache.unwrap();
+        assert_eq!(
+            (cache.input, cache.cached, cache.ttl),
+            (100, 80, Some(3600))
+        );
+
+        let (_, mut codex) = read_all(
+            Agent::Codex,
+            &[
+                r#"{"type":"item.completed","item":{"type":"reasoning","text":"**Finding sources**\n\nI should look"}}"#,
+                r#"{"type":"item.started","item":{"type":"web_search","query":""}}"#,
+                r#"{"type":"item.completed","item":{"type":"web_search","query":"sql joins"}}"#,
+                r#"{"type":"item.started","item":{"type":"command_execution","command":"powershell.exe -Command 'Get-Content sources-order.txt'"}}"#,
+                r#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"C:/chat/sources/Joins.md","kind":"add"}]}}"#,
+            ],
+        );
+        assert_eq!(
+            std::mem::take(&mut codex.steps),
+            [
+                "Finding sources",
+                "Searching the web: sql joins",
+                "Running Get-Content sources-order.txt",
+                "Writing Joins.md"
+            ]
+        );
     }
 
     #[test]

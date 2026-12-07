@@ -15,6 +15,9 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - Settings shows the connected server's version.
 - Each project has a real knowledge base. Drop files anywhere on the project page, or paste a web address or text with Ctrl+V, and they become its sources: PDFs, slides, Word files, images, web pages and notes. A YouTube link brings only the video's title; paste its transcript to add that. Hover a source to remove it. The server needs this version for it.
 - The project chat keeps the knowledge base: it can research the web, add sources in its own words, and rewrite, remove or reorder them when you ask. Lessons teach from the knowledge base.
+- While the agent answers in a chat, its last steps show under the answer: what it searches on the web, which page or file it reads, which source it writes.
+- The chat box grows upward as you write, up to almost half the window, and scrollbars are slim and dark everywhere.
+- A flame next to the token count lights up while the chat is cached: the agent's last answer read most of the chat from its cache, and the cache still lasts, so the next message costs far less.
 
 ## [0.1.0] - 2026-12-06
 

@@ -10,7 +10,7 @@ use std::{path::PathBuf, time::SystemTime};
 
 use chat::{Folders, Sent};
 use knowledge::Locks;
-use learnshell_agents::{Agent, AgentStatus, Model, usage::Week};
+use learnshell_agents::{Agent, AgentStatus, Model, Progress, usage::Week};
 use library::{Library, Status};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -76,7 +76,7 @@ async fn agent_week(agent: Agent) -> Result<Option<Week>, String> {
 }
 
 /// Saves the learner's message, lets the agent answer on this computer, sends each piece of the
-/// answer through `on_text` as it arrives, and returns the saved answer.
+/// answer and each step through `on_progress` as they arrive, and returns the saved answer.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn chat_send(
@@ -89,7 +89,7 @@ async fn chat_send(
     files: Vec<PathBuf>,
     agent: Agent,
     model: String,
-    on_text: Channel<String>,
+    on_progress: Channel<Progress>,
 ) -> Result<Sent, String> {
     let message = chat::Message {
         project,
@@ -99,8 +99,8 @@ async fn chat_send(
         model,
         files,
     };
-    chat::send(&library, &folders, &locks, message, |text| {
-        let _ = on_text.send(text.to_owned());
+    chat::send(&library, &folders, &locks, message, |progress| {
+        let _ = on_progress.send(progress);
     })
     .await
 }
@@ -118,7 +118,7 @@ async fn lesson_messages(
 }
 
 /// Saves the learner's answer, or starts the lesson without one, lets the agent teach on, sends
-/// each piece of its answer through `on_text` as it arrives, and returns the saved answer.
+/// each piece of its answer and each step through `on_progress` as they arrive, and returns the saved answer.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn lesson_send(
@@ -131,7 +131,7 @@ async fn lesson_send(
     text: Option<String>,
     agent: Agent,
     model: String,
-    on_text: Channel<String>,
+    on_progress: Channel<Progress>,
 ) -> Result<Sent, String> {
     let request = lesson::Request {
         project,
@@ -141,8 +141,8 @@ async fn lesson_send(
         agent,
         model,
     };
-    lesson::send(&library, &folders, &locks, request, |text| {
-        let _ = on_text.send(text.to_owned());
+    lesson::send(&library, &folders, &locks, request, |progress| {
+        let _ = on_progress.send(progress);
     })
     .await
 }

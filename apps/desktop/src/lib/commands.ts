@@ -79,6 +79,25 @@ export interface ChatMessage {
 export interface Sent {
   message: ChatMessage;
   week: Week | null;
+  /** How much of the turn came from the agent's cache, if it said. */
+  cache: Cache | null;
+}
+
+/** How much of a turn's input the agent read from its cache, which costs far less than new input. */
+export interface Cache {
+  input: number;
+  cached: number;
+  /** How long the agent keeps its cache after the turn, in seconds, if it said. */
+  ttl: number | null;
+}
+
+/** What arrives while the agent answers: the next piece of its answer, or what it's doing now. */
+export type Progress = { text: string } | { step: string };
+
+function progressChannel(onProgress: (progress: Progress) => void): Channel<Progress> {
+  const channel = new Channel<Progress>();
+  channel.onmessage = onProgress;
+  return channel;
 }
 
 /** One chat's messages, oldest first: `chat`, or the one in use. No project means the general chat. */
@@ -123,8 +142,9 @@ export interface Prerequisite {
 /**
  * Saves the learner's answer and lets the agent teach on. Without `text`, the agent starts the
  * lesson, or answers the learner's last message again if it got no answer. `buildsOn` are the
- * ideas this one builds on; the agent also gets the learner's answers in their lessons. `onText` gets each piece of the answer as it arrives; resolves to
- * the saved answer.
+ * ideas this one builds on; the agent also gets the learner's answers in their lessons.
+ * `onProgress` gets each piece of the answer and each step as they arrive; resolves to the saved
+ * answer.
  */
 export function sendLesson(
   project: string,
@@ -133,11 +153,17 @@ export function sendLesson(
   text: string | null,
   agent: AgentId,
   model: string,
-  onText: (piece: string) => void,
+  onProgress: (progress: Progress) => void,
 ): Promise<Sent> {
-  const channel = new Channel<string>();
-  channel.onmessage = onText;
-  return invoke("lesson_send", { project, lesson, buildsOn, text, agent, model, onText: channel });
+  return invoke("lesson_send", {
+    project,
+    lesson,
+    buildsOn,
+    text,
+    agent,
+    model,
+    onProgress: progressChannel(onProgress),
+  });
 }
 
 export interface Attachment {
@@ -162,8 +188,8 @@ export async function pasteAttachment(file: File): Promise<string> {
 
 /**
  * Saves the message with its files (paths on this computer) in `chat`, or the chat in use, and
- * lets the agent answer it on this computer. `onText` gets each piece of the answer as it arrives;
- * resolves to the saved answer.
+ * lets the agent answer it on this computer. `onProgress` gets each piece of the answer and each
+ * step as they arrive; resolves to the saved answer.
  */
 export function sendChat(
   project: string | null,
@@ -172,11 +198,17 @@ export function sendChat(
   files: string[],
   agent: AgentId,
   model: string,
-  onText: (piece: string) => void,
+  onProgress: (progress: Progress) => void,
 ): Promise<Sent> {
-  const channel = new Channel<string>();
-  channel.onmessage = onText;
-  return invoke("chat_send", { project, chat, text, files, agent, model, onText: channel });
+  return invoke("chat_send", {
+    project,
+    chat,
+    text,
+    files,
+    agent,
+    model,
+    onProgress: progressChannel(onProgress),
+  });
 }
 
 export type SourceKind = "pdf" | "slides" | "document" | "image" | "video" | "web" | "notes";

@@ -13,7 +13,7 @@ use std::{
 
 use chrono::{Local, NaiveDate};
 use learnshell_agents::{
-    Agent, Reply, Turn,
+    Agent, Cache, Progress, Reply, Turn,
     attachments::{self, Kind},
     usage::Week,
 };
@@ -52,11 +52,13 @@ pub struct Folders {
     pub pasted: PathBuf,
 }
 
-/// The agent's saved answer, and how much of the week's limit it says is used.
+/// The agent's saved answer, how much of the week's limit it says is used, and how much of the turn
+/// came from its cache.
 #[derive(Serialize)]
 pub struct Sent {
     pub message: Value,
     pub week: Option<Week>,
+    pub cache: Option<Cache>,
 }
 
 impl Sent {
@@ -73,18 +75,19 @@ impl Sent {
         Ok(Self {
             message,
             week: reply.week,
+            cache: reply.cache,
         })
     }
 }
 
-/// Saves `message` with its files, lets the agent answer it, calls `on_text` with each piece of the
+/// Saves `message` with its files, lets the agent answer it, calls `on_progress` with each piece of the
 /// answer, and returns the saved answer.
 pub async fn send(
     library: &Library,
     folders: &Folders,
     locks: &Locks,
     message: Message,
-    on_text: impl FnMut(&str),
+    on_progress: impl FnMut(Progress),
 ) -> Result<Sent, String> {
     let earlier = library
         .request(
@@ -152,7 +155,7 @@ pub async fn send(
             images: &images,
             research: message.project.is_some(),
         },
-        on_text,
+        on_progress,
     )
     .await;
     // What the agent changed is taken in even when its answer failed halfway.

@@ -11,22 +11,25 @@ import {
   type Attachment,
   type ChatMessage,
   type Prerequisite,
+  type Progress,
   type Sent,
 } from "./commands";
 import { reloadSources } from "./sources";
-import { noteWeek } from "./usage";
+import { noteCache, noteWeek } from "./usage";
 
 export interface ChatState {
   /** `null` until loaded. */
   messages: ChatMessage[] | null;
   /** The answer so far while the agent writes; empty while it thinks; `null` when it's done. */
   reply: string | null;
+  /** What the agent did so far while it answers, newest last. */
+  steps: string[];
   error: string | null;
   /** The earlier chat shown; `null` for the one in use. */
   chat: string | null;
 }
 
-const EMPTY: ChatState = { messages: null, reply: null, error: null, chat: null };
+const EMPTY: ChatState = { messages: null, reply: null, steps: [], error: null, chat: null };
 /** Every conversation by its key: a chat's or a lesson's. */
 const talks = new Map<string, ChatState>();
 const listeners = new Set<() => void>();
@@ -52,17 +55,22 @@ async function talk(
   key: string,
   mine: ChatMessage | null,
   agent: AgentId,
-  answer: (onText: (piece: string) => void) => Promise<Sent>,
+  answer: (onProgress: (progress: Progress) => void) => Promise<Sent>,
   read: () => Promise<ChatMessage[]>,
 ) {
   const before = talks.get(key)?.messages ?? [];
-  change(key, { messages: mine ? [...before, mine] : before, reply: "", error: null });
+  change(key, { messages: mine ? [...before, mine] : before, reply: "", steps: [], error: null });
   try {
-    const sent = await answer((piece) => change(key, { reply: (talks.get(key)?.reply ?? "") + piece }));
+    const sent = await answer((progress) => {
+      const now = talks.get(key);
+      if ("text" in progress) change(key, { reply: (now?.reply ?? "") + progress.text });
+      else change(key, { steps: [...(now?.steps ?? []), progress.step] });
+    });
     noteWeek(agent, sent.week);
-    change(key, { messages: [...(talks.get(key)?.messages ?? []), sent.message], reply: null });
+    noteCache(agent, sent.message.chatId ?? key, sent.cache);
+    change(key, { messages: [...(talks.get(key)?.messages ?? []), sent.message], reply: null, steps: [] });
   } catch (error) {
-    change(key, { reply: null, error: `Couldn't answer: ${String(error)}` });
+    change(key, { reply: null, steps: [], error: `Couldn't answer: ${String(error)}` });
   }
   await load(key, read);
 }
@@ -120,7 +128,7 @@ export function useChat(project: string | null) {
           files.map((file) => file.name),
         ),
         agent,
-        (onText) =>
+        (onProgress) =>
           sendChat(
             project,
             chat,
@@ -128,7 +136,7 @@ export function useChat(project: string | null) {
             files.map((file) => file.path),
             agent,
             model,
-            onText,
+            onProgress,
           ),
         read,
         // A project chat's agent may have changed the knowledge base.
@@ -177,7 +185,7 @@ export function useLesson(project: string, lesson: string, buildsOn: Prerequisit
         key,
         text === null ? null : { ...pending(project, text, []), lesson },
         agent,
-        (onText) => sendLesson(project, lesson, buildsOn, text, agent, model, onText),
+        (onProgress) => sendLesson(project, lesson, buildsOn, text, agent, model, onProgress),
         read,
       );
     },

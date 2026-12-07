@@ -11,7 +11,7 @@ use std::{path::Path, process::Command};
 
 use serde::{Deserialize, Serialize};
 
-pub use reply::{Model, Reply, Turn, models, reply};
+pub use reply::{Cache, Model, Progress, Reply, Turn, models, reply};
 
 /// A coding agent LearnShell can teach with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

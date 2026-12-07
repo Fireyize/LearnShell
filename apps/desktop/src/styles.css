@@ -61,6 +61,12 @@ body {
   @apply bg-bg font-sans text-sm text-text antialiased;
 }
 
+/* Slim scrollbars without arrows, a quiet grey on black, everywhere in the app. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

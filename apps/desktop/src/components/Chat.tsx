@@ -15,7 +15,7 @@ import {
   type ChatSummary,
 } from "../lib/commands";
 import { useFileDrop } from "../lib/useFileDrop";
-import { useWeek } from "../lib/usage";
+import { useChatCache, useWeek, type ChatCache } from "../lib/usage";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -30,7 +30,7 @@ const STICK_PX = 80;
 
 /** A conversation with an agent: the messages, then a box to write in. */
 export function Chat({ project, placeholder, compact = false }: ChatProps) {
-  const { messages, reply, error, chat, send, open, start } = useChat(project);
+  const { messages, reply, steps, error, chat, send, open, start } = useChat(project);
   const { options, choice } = useAgentChoice();
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -82,7 +82,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element && stick.current) element.scrollTop = element.scrollHeight;
-  }, [messages, reply, error]);
+  }, [messages, reply, steps, error]);
 
   // Another chat opens at its newest message, and files meant for this one stay behind.
   useEffect(() => {
@@ -121,8 +121,8 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               <Answer key={index} text={message.text} />
             ),
           )}
-          {reply === "" && <p className="animate-pulse text-faint">Thinking…</p>}
           {reply && <Answer text={reply} />}
+          {reply !== null && <Steps steps={steps} />}
           {error && <p className="animate-rise text-muted">{error}</p>}
         </div>
       </div>
@@ -159,8 +159,8 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               }
             }}
             placeholder={placeholder}
-            className={`block w-full resize-none bg-transparent px-4 pt-3.5 outline-none placeholder:text-faint ${
-              compact ? "min-h-16" : "min-h-20 text-base"
+            className={`block field-sizing-content w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 outline-none placeholder:text-faint ${
+              compact ? "max-h-[45vh] min-h-16" : "max-h-[40vh] min-h-20 text-base"
             }`}
           />
           <div className="flex items-center justify-between gap-3 px-4 pb-3 text-xs text-faint">
@@ -171,7 +171,11 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
                   <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
                 </span>
               )}
-              <Usage messages={messages} agent={choice?.agent} />
+              <Usage
+                messages={messages}
+                agent={choice?.agent}
+                chat={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
+              />
               <History
                 project={project}
                 shown={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
@@ -249,6 +253,27 @@ function Answer({ text }: { text: string }) {
   );
 }
 
+/**
+ * What the agent is doing while it answers: its last few steps, the newest pulsing; "Thinking…"
+ * before the first.
+ */
+function Steps({ steps }: { steps: string[] }) {
+  if (steps.length === 0) return <p className="animate-pulse text-faint">Thinking…</p>;
+  const shown = steps.slice(-3);
+  return (
+    <ul className="flex flex-col gap-1 text-sm text-faint">
+      {shown.map((step, index) => (
+        <li
+          key={steps.length - shown.length + index}
+          className={`animate-rise truncate ${index === shown.length - 1 ? "animate-pulse text-muted" : ""}`}
+        >
+          {step}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Rounds a token count to something quick to read: 950, 12.4k, 1.2M. */
 function tokenCount(tokens: number): string {
   if (tokens < 1000) return String(tokens);
@@ -260,8 +285,17 @@ function tokenCount(tokens: number): string {
  * How big this chat has grown, from the agent's last answer, and how much of the week's limit the
  * agent has used. Every message sends the whole chat along, so a big chat costs that much each time.
  */
-function Usage({ messages, agent }: { messages: ChatMessage[] | null; agent: AgentId | undefined }) {
+function Usage({
+  messages,
+  agent,
+  chat,
+}: {
+  messages: ChatMessage[] | null;
+  agent: AgentId | undefined;
+  chat: string | null;
+}) {
   const week = useWeek(agent);
+  const cache = useChatCache(chat);
   const tokens = messages?.findLast((message) => message.tokens != null)?.tokens ?? null;
   if (tokens === null && !week) return null;
   const resets = week?.resetsAt
@@ -277,10 +311,44 @@ function Usage({ messages, agent }: { messages: ChatMessage[] | null; agent: Age
     .filter(Boolean)
     .join("\n");
   return (
-    <span title={title} className="mr-1 cursor-default tabular-nums">
-      {tokens !== null && tokenCount(tokens)}
-      {tokens !== null && week && " · "}
-      {week && `week ${Math.round(week.percent)}%`}
+    <span className="mr-1 flex cursor-default items-center gap-1 tabular-nums">
+      {cache && <CacheFlame cache={cache} />}
+      <span title={title}>
+        {tokens !== null && tokenCount(tokens)}
+        {tokens !== null && week && " · "}
+        {week && `week ${Math.round(week.percent)}%`}
+      </span>
+    </span>
+  );
+}
+
+/** Share of a turn read from the cache that counts as cached. */
+const CACHED_SHARE = 0.5;
+
+/**
+ * A flame, lit while the chat is cached: the agent's last answer read most of it from its cache,
+ * and the cache still lasts, so the next message costs far less.
+ */
+function CacheFlame({ cache }: { cache: ChatCache }) {
+  const ends = cache.at + cache.ttl * 1000;
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const left = ends - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => redraw((n) => n + 1), Math.min(left, 60_000));
+    return () => clearTimeout(timer);
+  });
+  const share = Math.round((cache.cached / cache.input) * 100);
+  const minutes = Math.ceil((ends - Date.now()) / 60_000);
+  const lit = cache.cached / cache.input >= CACHED_SHARE && minutes > 0;
+  const title = lit
+    ? `Cached: the last answer read ${share}% of this chat from the agent's cache. A message in the next ${minutes} min costs far less.`
+    : minutes > 0
+      ? `Not cached: the last answer read only ${share}% of this chat from the agent's cache.`
+      : "Not cached any more: the cache ran out, so the next message reads the whole chat at full cost.";
+  return (
+    <span title={title} className={`transition-opacity ${lit ? "" : "opacity-40 grayscale"}`}>
+      <Icon name="cache" className="size-3.5" />
     </span>
   );
 }

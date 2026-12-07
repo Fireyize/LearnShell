@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use chrono::Local;
-use learnshell_agents::{Agent, Turn};
+use learnshell_agents::{Agent, Progress, Turn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -48,14 +48,14 @@ pub struct Prerequisite {
     pub state: String,
 }
 
-/// Saves the learner's message, lets the agent answer it, calls `on_text` with each piece of the
+/// Saves the learner's message, lets the agent answer it, calls `on_progress` with each piece of the
 /// answer, and returns the saved answer.
 pub async fn send(
     library: &Library,
     folders: &Folders,
     locks: &Locks,
     request: Request,
-    on_text: impl FnMut(&str),
+    on_progress: impl FnMut(Progress),
 ) -> Result<Sent, String> {
     let earlier = library
         .request(
@@ -102,7 +102,7 @@ pub async fn send(
             images: &[],
             research: false,
         },
-        on_text,
+        on_progress,
     )
     .await?;
     let answer = json!({

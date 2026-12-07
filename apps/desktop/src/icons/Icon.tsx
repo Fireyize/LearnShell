@@ -58,6 +58,7 @@ const ICONS = {
   allowed: { lucide: L.CircleCheck, phosphor: P.CheckCircleIcon, emoji: "check-mark-button" },
   history: { lucide: L.History, phosphor: P.ClockCounterClockwiseIcon, emoji: "hourglass-not-done" },
   compose: { lucide: L.SquarePen, phosphor: P.NotePencilIcon, emoji: "memo" },
+  cache: { lucide: L.Flame, phosphor: P.FireIcon, emoji: "fire" },
 } satisfies Record<string, Entry>;
 
 export type IconName = keyof typeof ICONS;
