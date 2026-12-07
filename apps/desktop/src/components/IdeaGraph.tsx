@@ -48,7 +48,7 @@ interface Hover {
 
 /**
  * The project's ideas as a graph: foundations at the bottom, each idea above what it builds on.
- * Hovering an idea shows what it builds on and which sources it comes from.
+ * Hovering an idea shows which sources it comes from.
  */
 export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }: IdeaGraphProps) {
   const { nodes, edges } = useMemo(() => layout(project), [project]);
@@ -108,7 +108,6 @@ export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }
         <IdeaCard
           key={hover.idea.id}
           hover={hover}
-          project={project}
           sources={sources}
           mentions={byIdea[hover.idea.id] ?? []}
           onEnter={() => window.clearTimeout(hideTimer.current)}
@@ -122,7 +121,6 @@ export function IdeaGraph({ project, sources, byIdea, onOpenIdea, onOpenSource }
 
 interface IdeaCardProps {
   hover: Hover;
-  project: Project;
   sources: Source[];
   mentions: Mention[];
   onEnter: () => void;
@@ -130,13 +128,9 @@ interface IdeaCardProps {
   onOpenSource: (source: string) => void;
 }
 
-/** What an idea builds on and the sources that mention it, shown while it's hovered. */
-function IdeaCard({ hover, project, sources, mentions, onEnter, onLeave, onOpenSource }: IdeaCardProps) {
+/** The sources an idea comes from, shown while it's hovered. */
+function IdeaCard({ hover, sources, mentions, onEnter, onLeave, onOpenSource }: IdeaCardProps) {
   const { idea } = hover;
-  const buildsOn = project.edges
-    .filter(([, to]) => to === idea.id)
-    .map(([from]) => project.ideas.find((candidate) => candidate.id === from)?.label)
-    .filter((label) => label !== undefined);
   const found = mentions.flatMap((mention) => {
     const source = sources.find((candidate) => candidate.id === mention.sourceId);
     return source ? [{ mention, source }] : [];
@@ -153,12 +147,6 @@ function IdeaCard({ hover, project, sources, mentions, onEnter, onLeave, onOpenS
         <span className="size-2 shrink-0 rounded-full" style={{ background: STATE_COLOR[idea.state] }} />
         <span className="truncate">{idea.label}</span>
       </p>
-      {buildsOn.length > 0 && (
-        <p className="mt-2 text-muted">
-          <span className="text-faint">Builds on </span>
-          {buildsOn.join(", ")}
-        </p>
-      )}
       <div className="mt-2.5 border-t border-line pt-2">
         {found.length === 0 ? (
           <p className="text-faint">No source mentions it yet</p>

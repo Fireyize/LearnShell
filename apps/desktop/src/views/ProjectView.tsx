@@ -62,6 +62,7 @@ export function ProjectView({ project, source, find, onOpenSource, onCloseSource
               project={project.id}
               id={source}
               find={find}
+              onClose={() => onCloseSource(false)}
               onDeleted={() => onCloseSource(true)}
             />
           ) : (

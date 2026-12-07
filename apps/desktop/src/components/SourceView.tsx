@@ -14,12 +14,14 @@ interface SourceViewProps {
   id: string;
   /** Words to mark and scroll to. */
   find?: string;
+  /** Back to the graph. */
+  onClose: () => void;
   /** After the source was deleted. */
   onDeleted: () => void;
 }
 
 /** One source of the knowledge base, read in full where the idea graph usually is. */
-export function SourceView({ project, id, find, onDeleted }: SourceViewProps) {
+export function SourceView({ project, id, find, onClose, onDeleted }: SourceViewProps) {
   const [source, setSource] = useState<SourceText | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -48,13 +50,28 @@ export function SourceView({ project, id, find, onDeleted }: SourceViewProps) {
     }
   };
 
+  const back = (
+    <button
+      onClick={onClose}
+      className="mb-3 -ml-2 rounded-md px-2 py-1 text-sm text-muted transition-colors hover:bg-raised hover:text-text"
+    >
+      ← Back to the graph
+    </button>
+  );
+
   if (!source) {
-    return <p className={`px-8 py-6 text-faint ${problem ? "" : "animate-pulse"}`}>{problem ?? "Opening…"}</p>;
+    return (
+      <div className="px-8 py-4">
+        {back}
+        <p className={`text-faint ${problem ? "" : "animate-pulse"}`}>{problem ?? "Opening…"}</p>
+      </div>
+    );
   }
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-start gap-3 border-b border-line px-8 py-4">
+      <div className="px-8 pt-4">{back}</div>
+      <header className="flex items-start gap-3 border-b border-line px-8 pb-4">
         <Icon name={SOURCE_ICON[source.kind]} className="mt-0.5 size-5 shrink-0" color="var(--muted)" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-medium">{source.title}</h2>
