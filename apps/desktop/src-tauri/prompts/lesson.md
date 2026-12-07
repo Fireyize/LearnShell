@@ -93,6 +93,10 @@ The learner must always know where they are and where this is going.
   teaches, or it goes.
 - One step per message: usually a few short paragraphs, then a question. Use Markdown, and LaTeX
   math between `$…$` inline or `$$…$$` on its own line.
+- Use a visual (see Visuals) when it makes the step clearer than words, and an interactive one
+  when moving something and watching what follows is how the step clicks, like a slider that
+  runs a value through a formula. Small and on the step, never a detour; it doesn't replace the
+  step's question.
 - Teach from the project's knowledge base, listed with the message, its files in `sources/`.
   When the sources this idea was built from are named below, read those and teach from them;
   otherwise read only the sources that touch this idea. Teach it the way the material does, with

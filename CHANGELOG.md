@@ -38,6 +38,9 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - While dictation downloads the speech model the first time, a quiet line above the box says so: "Downloading the speech model (730 MB, once)…".
 - `THIRD_PARTY_NOTICES.md` also credits the speech engine, transcribe.cpp, with the ggml, miniz and Silero VAD code it builds in, and names the Parakeet model's licence; the model itself doesn't ship with the app.
 - When the server is too old to give the project chat its knowledge base or idea graph, or a lesson its idea's material, the answer says so and asks to update the server, instead of the agent quietly working without it.
+- Agents can show what they explain, right in the chats and lessons: diagrams drawn in the app's black look, and small live pictures to play with, like a slider that runs a value through a formula or a point to drag. A diagram or picture that's still arriving shows as a quiet grey block until it's complete. The live pictures run sealed off: they can't reach the internet, the computer's files or the app. Lessons use them when they make a step clearer.
+- Tables in answers and sources drop the grid: thin lines between rows and a quieter header.
+- `THIRD_PARTY_NOTICES.md` credits Mermaid, which draws the diagrams, and the libraries it brings along.
 - The idea graph's lines are calmer and clearer: thin curves with a small arrow pointing at the idea that builds on it. A line never runs behind another idea or its label, and lines meeting one idea sit side by side instead of overlapping. Hovering an idea lights up its lines and the ideas they connect, and dims the rest.
 - Press Escape to leave an open source and go back to the graph.
 

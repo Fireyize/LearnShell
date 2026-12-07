@@ -108,6 +108,10 @@ kbd {
   blockquote {
     margin-block: 0.75em;
   }
+  /* Without weight, so a visual first or last in the message still loses its outer margin. */
+  :where(.visual) {
+    margin-block: 1.25em;
+  }
   h1,
   h2,
   h3,
@@ -149,12 +153,23 @@ kbd {
   .katex-display {
     @apply block overflow-x-auto;
   }
+  /* Tables: rows apart by a hairline, no grid, the header quieter than the data. */
+  table {
+    @apply border-collapse tabular-nums;
+  }
   th,
   td {
-    @apply border border-line px-2.5 py-1.5 text-left;
+    @apply border-b border-line px-3 py-2 text-left align-top;
   }
   th {
-    @apply font-semibold;
+    @apply border-line-strong font-medium text-muted;
+  }
+  th:first-child,
+  td:first-child {
+    @apply pl-0;
+  }
+  tr:last-child td {
+    @apply border-b-0;
   }
   hr {
     @apply my-4 border-line;

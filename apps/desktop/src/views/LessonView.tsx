@@ -1,9 +1,6 @@
 import "katex/dist/katex.min.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { AgentMarkdown, VisualAccent } from "../components/AgentMarkdown";
 import { ChatBar, chatHotkey } from "../components/ChatBar";
 import { LessonMap, useMapToggle } from "../components/LessonMap";
 import { useLibrary } from "../data/library";
@@ -164,44 +161,46 @@ export function LessonView({ lesson }: LessonViewProps) {
         }}
         className="flex-1 overflow-y-auto"
       >
-        <article className="mx-auto flex max-w-2xl flex-col gap-6 px-8 pt-6 pb-10 text-base leading-[1.7]">
-          {messages?.map((message) =>
-            message.author === "you" ? (
-              <p
-                key={message.id}
-                className="ml-auto max-w-[85%] animate-rise rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap"
-              >
-                {message.text}
-              </p>
-            ) : (
-              <Teaching
-                key={message.id}
-                text={message.text}
-                answers={message === last && open ? answers : null}
-                pick={pick}
-                onPick={(answer) => {
-                  setPick(answer);
-                  input.current?.focus();
-                }}
-              />
-            ),
-          )}
-          {reply === "" && <p className="animate-pulse text-faint">Thinking…</p>}
-          {reply && <Teaching text={reply} answers={null} pick={null} onPick={() => {}} />}
-          {error && (
-            <p className="animate-rise text-muted">
-              {error}
-              {stuck && choice && (
-                <button
-                  onClick={() => send(null, choice.agent, choice.model)}
-                  className="ml-3 text-text underline decoration-line-strong underline-offset-2"
+        <VisualAccent value={project?.color}>
+          <article className="mx-auto flex max-w-2xl flex-col gap-6 px-8 pt-6 pb-10 text-base leading-[1.7]">
+            {messages?.map((message) =>
+              message.author === "you" ? (
+                <p
+                  key={message.id}
+                  className="ml-auto max-w-[85%] animate-rise rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap"
                 >
-                  Try again
-                </button>
-              )}
-            </p>
-          )}
-        </article>
+                  {message.text}
+                </p>
+              ) : (
+                <Teaching
+                  key={message.id}
+                  text={message.text}
+                  answers={message === last && open ? answers : null}
+                  pick={pick}
+                  onPick={(answer) => {
+                    setPick(answer);
+                    input.current?.focus();
+                  }}
+                />
+              ),
+            )}
+            {reply === "" && <p className="animate-pulse text-faint">Thinking…</p>}
+            {reply && <Teaching text={reply} streaming answers={null} pick={null} onPick={() => {}} />}
+            {error && (
+              <p className="animate-rise text-muted">
+                {error}
+                {stuck && choice && (
+                  <button
+                    onClick={() => send(null, choice.agent, choice.model)}
+                    className="ml-3 text-text underline decoration-line-strong underline-offset-2"
+                  >
+                    Try again
+                  </button>
+                )}
+              </p>
+            )}
+          </article>
+        </VisualAccent>
       </div>
 
       <div className="mx-auto w-full max-w-2xl px-8 pb-6">
@@ -256,6 +255,8 @@ export function LessonView({ lesson }: LessonViewProps) {
 
 interface TeachingProps {
   text: string;
+  /** The message is still arriving. */
+  streaming?: boolean;
   /** The answers to pick from while the question waits for the learner; `null` otherwise. */
   answers: string[] | null;
   pick: string | null;
@@ -263,17 +264,22 @@ interface TeachingProps {
 }
 
 /** One message from the teacher: the teaching, then its question. */
-function Teaching({ text, answers, pick, onPick }: TeachingProps) {
+function Teaching({ text, streaming = false, answers, pick, onPick }: TeachingProps) {
   const { teaching, question } = splitLesson(text);
   return (
     <div className="flex animate-rise flex-col gap-5">
-      {teaching && <Rich text={teaching} />}
+      {teaching && <Rich text={teaching} streaming={streaming} />}
       {question && <QuestionCard question={question} answers={answers} pick={pick} onPick={onPick} />}
     </div>
   );
 }
 
-function QuestionCard({ question, answers, pick, onPick }: Omit<TeachingProps, "text"> & { question: Question }) {
+function QuestionCard({
+  question,
+  answers,
+  pick,
+  onPick,
+}: Omit<TeachingProps, "text" | "streaming"> & { question: Question }) {
   const shown = answers ?? (question.kind === "choice" ? question.answers : []);
   return (
     <div className={`rounded-xl border border-line p-4 ${answers ? "bg-raised" : ""}`}>
@@ -307,14 +313,8 @@ function QuestionCard({ question, answers, pick, onPick }: Omit<TeachingProps, "
 }
 
 /** Markdown with math, as the teacher writes it. */
-function Rich({ text }: { text: string }) {
-  return (
-    <div className="markdown">
-      <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
-        {displayMathOnOwnLines(text)}
-      </Markdown>
-    </div>
-  );
+function Rich({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  return <AgentMarkdown text={displayMathOnOwnLines(text)} math streaming={streaming} />;
 }
 
 /** Agents often write a display formula as `$$…$$` on one line, which Markdown reads as inline. */

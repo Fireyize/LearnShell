@@ -8,6 +8,7 @@ mod lesson;
 mod library;
 mod map;
 mod update;
+mod visual;
 
 use std::{
     path::{Path, PathBuf},
@@ -409,6 +410,7 @@ pub fn serve_engine() -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_uri_scheme_protocol(visual::SCHEME, |_, _| visual::page())
         .manage(Pending::default())
         .manage(Locks::default())
         .setup(|app| {

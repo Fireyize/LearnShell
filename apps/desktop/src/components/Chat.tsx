@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useLibrary } from "../data/library";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useChat } from "../lib/chats";
 import {
@@ -14,6 +13,7 @@ import {
 } from "../lib/commands";
 import { useDictation } from "../lib/dictation";
 import { useFileDrop } from "../lib/useFileDrop";
+import { AgentMarkdown, VisualAccent } from "./AgentMarkdown";
 import { ChatBar, chatHotkey } from "./ChatBar";
 import { ImageView } from "./ImageView";
 
@@ -31,6 +31,7 @@ const STICK_PX = 80;
 /** A conversation with an agent: the messages, then a box to write in. */
 export function Chat({ project, placeholder, compact = false }: ChatProps) {
   const { messages, reply, steps, error, chat, send, open, start } = useChat(project);
+  const accent = useLibrary().projectById(project ?? "")?.color;
   const { options, choice } = useAgentChoice();
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -107,25 +108,25 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
         }}
         className="flex-1 overflow-y-auto"
       >
-        <div
-          className={`flex flex-col leading-relaxed ${width} ${compact ? "gap-4 py-5" : "gap-6 py-10 text-base"}`}
-        >
-          {messages?.map((message, index) =>
-            message.author === "you" ? (
-              <div key={index} className="ml-auto flex max-w-[85%] animate-rise flex-col items-end gap-1.5">
-                {message.files.length > 0 && <SentFiles project={project} message={message} />}
-                {message.text && (
-                  <p className="rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap">{message.text}</p>
-                )}
-              </div>
-            ) : (
-              <Answer key={index} text={message.text} />
-            ),
-          )}
-          {reply && <Answer text={reply} />}
-          {reply !== null && <Steps steps={steps} />}
-          {error && <p className="animate-rise text-muted">{error}</p>}
-        </div>
+        <VisualAccent value={accent}>
+          <div className={`flex flex-col leading-relaxed ${width} ${compact ? "gap-4 py-5" : "gap-6 py-10 text-base"}`}>
+            {messages?.map((message, index) =>
+              message.author === "you" ? (
+                <div key={index} className="ml-auto flex max-w-[85%] animate-rise flex-col items-end gap-1.5">
+                  {message.files.length > 0 && <SentFiles project={project} message={message} />}
+                  {message.text && (
+                    <p className="rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap">{message.text}</p>
+                  )}
+                </div>
+              ) : (
+                <Answer key={index} text={message.text} />
+              ),
+            )}
+            {reply && <Answer text={reply} streaming />}
+            {reply !== null && <Steps steps={steps} />}
+            {error && <p className="animate-rise text-muted">{error}</p>}
+          </div>
+        </VisualAccent>
       </div>
       <div className={`${width} ${compact ? "pb-4" : "pb-8"}`}>
         <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
@@ -290,12 +291,8 @@ function FileTile({ file, onRemove }: { file: Shown; onRemove?: () => void }) {
   );
 }
 
-function Answer({ text }: { text: string }) {
-  return (
-    <div className="markdown animate-rise">
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
-    </div>
-  );
+function Answer({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  return <AgentMarkdown text={text} streaming={streaming} className="animate-rise" />;
 }
 
 /**

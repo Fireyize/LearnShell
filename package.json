@@ -9,6 +9,6 @@
   "scripts": {
     "dev": "pnpm --filter @learnshell/desktop tauri dev",
     "build": "pnpm --filter @learnshell/desktop tauri build",
-    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm --filter @learnshell/desktop typecheck"
+    "check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm --filter @learnshell/desktop typecheck && pnpm --filter @learnshell/desktop test"
   }
 }
