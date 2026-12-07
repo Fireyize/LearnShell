@@ -28,6 +28,22 @@ pub enum Kind {
     Text,
 }
 
+/// The extensions of the pictures agents can see.
+const IMAGES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// Whether `path` names a picture agents can see, by its extension.
+#[must_use]
+pub fn is_image(path: &Path) -> bool {
+    IMAGES.contains(&extension(path).as_str())
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
 /// What kind of file `path` is, or why it can't be attached.
 ///
 /// # Errors
@@ -40,13 +56,8 @@ pub fn check(path: &Path) -> Result<Kind, String> {
     if metadata.len() > SIZE_MAX {
         return Err(format!("it's larger than {} MB", SIZE_MAX / 1024 / 1024));
     }
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_lowercase();
-    match extension.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" => Ok(Kind::Image),
+    match extension(path).as_str() {
+        image if IMAGES.contains(&image) => Ok(Kind::Image),
         "pdf" => Ok(Kind::Pdf),
         "docx" => Ok(Kind::Word),
         "pptx" => Ok(Kind::PowerPoint),

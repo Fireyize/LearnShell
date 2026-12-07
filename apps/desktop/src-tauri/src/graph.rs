@@ -63,18 +63,21 @@ pub fn graph_path(project: &str) -> String {
     format!("/projects/{}/graph", chat::encoded(project))
 }
 
-/// Writes the project's graph into its folder, its sources named as `shelf` laid them out. `None`
+/// Writes the project's graph into its folder, its sources named as `shelf` laid them out. An error
 /// on a server from before ideas kept their sources; then the agent gets no graph to change.
 pub async fn lay_out(
     library: &Library,
     folder: &Path,
     project: &str,
     shelf: &Shelf,
-) -> Option<Laid> {
+) -> Result<Laid, String> {
     let file = folder.join(GRAPH_FILE);
-    let Ok(graph) = library.request("GET", &graph_path(project), None).await else {
-        let _ = fs::remove_file(&file);
-        return None;
+    let graph = match library.request("GET", &graph_path(project), None).await {
+        Ok(graph) => graph,
+        Err(error) => {
+            let _ = fs::remove_file(&file);
+            return Err(error);
+        }
     };
     let named = |id: &Value| {
         id.as_str()
@@ -117,9 +120,9 @@ pub async fn lay_out(
                 .collect(),
         })
         .collect();
-    let text = serde_json::to_string_pretty(&File { ideas }).ok()?;
-    fs::write(&file, &text).ok()?;
-    Some(Laid {
+    let text = serde_json::to_string_pretty(&File { ideas }).map_err(|error| error.to_string())?;
+    fs::write(&file, &text).map_err(|error| format!("couldn't lay out the idea graph: {error}"))?;
+    Ok(Laid {
         text,
         current: graph["current"].as_str().map(str::to_owned),
     })

@@ -3,7 +3,15 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useChat } from "../lib/chats";
-import { chatList, checkAttachments, pasteAttachment, type Attachment } from "../lib/commands";
+import {
+  attachmentImage,
+  chatImages,
+  chatList,
+  checkAttachments,
+  pasteAttachment,
+  type Attachment,
+  type ChatMessage,
+} from "../lib/commands";
 import { useFileDrop } from "../lib/useFileDrop";
 import { ChatBar, chatHotkey } from "./ChatBar";
 
@@ -99,7 +107,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
           {messages?.map((message, index) =>
             message.author === "you" ? (
               <div key={index} className="ml-auto flex max-w-[85%] animate-rise flex-col items-end gap-1.5">
-                {message.files.length > 0 && <FileChips names={message.files} className="justify-end" />}
+                {message.files.length > 0 && <SentFiles project={project} message={message} />}
                 {message.text && (
                   <p className="rounded-2xl bg-hover px-4 py-2.5 whitespace-pre-wrap">{message.text}</p>
                 )}
@@ -117,8 +125,8 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
         <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
           {files.length > 0 && (
             <div className="px-3 pt-3">
-              <FileChips
-                names={files.map((file) => file.name)}
+              <Files
+                files={files.map(shownOf)}
                 onRemove={(index) => setFiles((current) => current.filter((_, at) => at !== index))}
               />
             </div>
@@ -181,38 +189,91 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   );
 }
 
-/** File names as small chips; with `onRemove`, each has an × to take it off again. */
-function FileChips({
-  names,
+/** An attached file: its name, and where its picture loads from if it's one. */
+interface Shown {
+  name: string;
+  image: string | null;
+}
+
+function shownOf(file: Attachment): Shown {
+  return { name: file.name, image: attachmentImage(file) };
+}
+
+/** A sent message's files, with the pictures that are still in the chat's folder. */
+function SentFiles({ project, message }: { project: string | null; message: ChatMessage }) {
+  const [images, setImages] = useState<(string | null)[]>([]);
+  const { attached, files } = message;
+  useEffect(() => {
+    if (attached) return;
+    let current = true;
+    chatImages(project, files).then(
+      (found) => current && setImages(found),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [project, attached, files]);
+  const shown = attached ? attached.map(shownOf) : files.map((name, index) => ({ name, image: images[index] ?? null }));
+  return <Files files={shown} className="justify-end" />;
+}
+
+/**
+ * Files as small pictures, or as name chips when they aren't pictures; with `onRemove`, each has an
+ * × to take it off again.
+ */
+function Files({
+  files,
   onRemove,
   className = "",
 }: {
-  names: string[];
+  files: Shown[];
   onRemove?: (index: number) => void;
   className?: string;
 }) {
   return (
-    <div className={`flex flex-wrap gap-1.5 ${className}`}>
-      {names.map((name, index) => (
-        <span
-          key={`${name}-${index}`}
-          className={`flex max-w-full animate-pop items-center gap-1 rounded-lg bg-hover py-1 text-xs text-muted ${
-            onRemove ? "pr-1 pl-2.5" : "px-2.5"
-          }`}
-        >
-          <span className="truncate">{name}</span>
-          {onRemove && (
-            <button
-              onClick={() => onRemove(index)}
-              aria-label={`Remove ${name}`}
-              className="rounded px-1 transition-colors hover:text-text"
-            >
-              ×
-            </button>
-          )}
-        </span>
+    <div className={`flex flex-wrap items-end gap-1.5 ${className}`}>
+      {files.map((file, index) => (
+        <FileTile key={`${file.name}-${index}`} file={file} onRemove={onRemove && (() => onRemove(index))} />
       ))}
     </div>
+  );
+}
+
+function FileTile({ file, onRemove }: { file: Shown; onRemove?: () => void }) {
+  // A picture that won't load shows its name instead.
+  const [broken, setBroken] = useState(false);
+  const remove = onRemove && (
+    <button
+      onClick={onRemove}
+      aria-label={`Remove ${file.name}`}
+      className="rounded px-1 transition-colors hover:text-text"
+    >
+      ×
+    </button>
+  );
+  if (file.image && !broken) {
+    return (
+      <span className="relative animate-pop">
+        <img
+          src={file.image}
+          alt={file.name}
+          onError={() => setBroken(true)}
+          className="block h-16 max-w-40 rounded-lg border border-line object-cover"
+        />
+        {remove && <span className="absolute top-1 right-1 rounded-md bg-black/70 text-xs text-muted">{remove}</span>}
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`flex max-w-full animate-pop items-center gap-1 rounded-lg bg-hover py-1 text-xs text-muted ${
+        remove ? "pr-1 pl-2.5" : "px-2.5"
+      }`}
+    >
+      <span className="truncate">{file.name}</span>
+      {remove}
+    </span>
   );
 }
 

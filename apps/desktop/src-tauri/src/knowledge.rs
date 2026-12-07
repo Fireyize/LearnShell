@@ -156,13 +156,12 @@ struct Laid {
 }
 
 /// Writes the project's sources into its folder, one file each, with their order, and returns what
-/// was written. `None` when the data can't be read, for example on a server from before sources;
+/// was written. An error when the data can't be read, for example on a server from before sources;
 /// then the folder is left as it is.
-pub async fn lay_out(library: &Library, folder: &Path, project: &str) -> Option<Shelf> {
+pub async fn lay_out(library: &Library, folder: &Path, project: &str) -> Result<Shelf, String> {
     let sources = library
         .request("GET", &format!("{}/texts", sources_path(project)), None)
-        .await
-        .ok()?;
+        .await?;
     let mut laid = Vec::new();
     for source in sources.as_array().into_iter().flatten() {
         let text = |key: &str| source[key].as_str().unwrap_or_default().to_owned();
@@ -184,12 +183,13 @@ pub async fn lay_out(library: &Library, folder: &Path, project: &str) -> Option<
     });
     let dir = folder.join(SOURCES_DIR);
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).ok()?;
+    let written = |error: std::io::Error| format!("couldn't lay out the sources: {error}");
+    fs::create_dir_all(&dir).map_err(written)?;
     for source in &laid {
-        fs::write(dir.join(&source.file), &source.text).ok()?;
+        fs::write(dir.join(&source.file), &source.text).map_err(written)?;
     }
-    fs::write(folder.join(ORDER_FILE), &order).ok()?;
-    Some(Shelf { laid, order })
+    fs::write(folder.join(ORDER_FILE), &order).map_err(written)?;
+    Ok(Shelf { laid, order })
 }
 
 /// Tells an agent what the knowledge base holds and where.

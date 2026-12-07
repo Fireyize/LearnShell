@@ -500,10 +500,15 @@ fn is_pairing_code(text: &str) -> bool {
     text.len() <= 9 && text.chars().filter(char::is_ascii_alphanumeric).count() == 8
 }
 
-/// Turns a response into its JSON, or into an error message a person can act on.
 /// What a server too old for a request says.
 const UPDATE_SERVER: &str = "the server doesn't know this yet. Update it to the newest version";
 
+/// Whether `error` says the server is too old for what was asked.
+pub fn too_old(error: &str) -> bool {
+    error == UPDATE_SERVER
+}
+
+/// Turns a response into its JSON, or into an error message a person can act on.
 fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
     if (200..300).contains(&status) {
         if bytes.is_empty() {

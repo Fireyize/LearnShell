@@ -1,5 +1,5 @@
 // Typed wrappers around the Rust commands in `src-tauri/src/lib.rs`.
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type AgentId = "claudeCode" | "codex";
 
@@ -70,6 +70,8 @@ export interface ChatMessage {
   model: string;
   /** The names of the files the learner attached. */
   files: string[];
+  /** Only on a message still being sent: the files as the learner picked them. */
+  attached?: Attachment[];
   /** How many tokens the agent's turn held, when it said. */
   tokens?: number | null;
   createdAt: string;
@@ -186,6 +188,22 @@ export interface Attachment {
   name: string;
   /** Why it can't be attached. */
   problem: string | null;
+  /** Whether it's a picture the window may show. */
+  image: boolean;
+}
+
+/** Where the window loads an attachment's picture from; `null` when it isn't one. */
+export function attachmentImage(file: Attachment): string | null {
+  return file.image ? convertFileSrc(file.path) : null;
+}
+
+/**
+ * Where the window loads the pictures among a chat's attached files from; `null` for a file that
+ * isn't one or is gone.
+ */
+export async function chatImages(project: string | null, names: string[]): Promise<(string | null)[]> {
+  const paths: (string | null)[] = await invoke("chat_images", { project, names });
+  return paths.map((path) => (path === null ? null : convertFileSrc(path)));
 }
 
 /** Checks files dropped on a chat before they're sent. */

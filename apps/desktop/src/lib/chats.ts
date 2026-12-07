@@ -77,7 +77,7 @@ async function talk(
   await load(key, read);
 }
 
-function pending(project: string | null, text: string, files: string[]): ChatMessage {
+function pending(project: string | null, text: string, files: Attachment[]): ChatMessage {
   return {
     id: `pending-${Date.now()}`,
     projectId: project,
@@ -85,7 +85,8 @@ function pending(project: string | null, text: string, files: string[]): ChatMes
     text,
     agent: "",
     model: "",
-    files,
+    files: files.map((file) => file.name),
+    attached: files,
     createdAt: new Date().toISOString(),
   };
 }
@@ -155,11 +156,7 @@ export function useChat(project: string | null) {
     (text: string, files: Attachment[], agent: AgentId, model: string) =>
       talk(
         key,
-        pending(
-          project,
-          text,
-          files.map((file) => file.name),
-        ),
+        pending(project, text, files),
         agent,
         (onProgress) =>
           sendChat(

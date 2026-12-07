@@ -24,6 +24,9 @@ const LESSON: &str = include_str!("../prompts/lesson.md");
 /// What the agent gets when a lesson has no messages yet.
 const START: &str = "Start the lesson.";
 
+/// What the learner is told the agent didn't get when the server is too old.
+const MATERIAL: &str = "the material this idea is taught from";
+
 /// How much of the learner's earlier answers on one idea the agent gets, newest first.
 const SHOWN_MAX: usize = 4_000;
 
@@ -89,8 +92,13 @@ pub async fn send(
     // The sources are laid out fresh unless the project chat's agent is changing them right now;
     // then the lesson reads them as they are.
     let lock = locks.of(&request.project);
+    let mut problems = Vec::new();
     let shelf = match lock.try_lock() {
-        Ok(_guard) => knowledge::lay_out(library, &folder, &request.project).await,
+        Ok(_guard) => chat::given(
+            knowledge::lay_out(library, &folder, &request.project).await,
+            MATERIAL,
+            &mut problems,
+        ),
         Err(_) => None,
     };
     let context = chat::notes([
@@ -98,8 +106,11 @@ pub async fn send(
         chat::files_note(&folder, &[]),
     ]);
     let prompt = chat::prompt(earlier, text, context.as_deref());
-    let instructions = instructions(library, &request).await?;
-    let reply = learnshell_agents::reply(
+    let mut instructions = instructions(library, &request).await?;
+    let material = chat::given(material(library, &request).await, MATERIAL, &mut problems);
+    instructions.push_str(&material.unwrap_or_default());
+    problems.dedup();
+    let mut reply = learnshell_agents::reply(
         &Turn {
             agent: request.agent,
             model: &request.model,
@@ -112,6 +123,12 @@ pub async fn send(
         on_progress,
     )
     .await?;
+    // On the lesson's first answer, and before the teaching, since the question ends the message.
+    if let Some(problem) = problems.first().filter(|_| earlier.is_empty()) {
+        reply
+            .text
+            .insert_str(0, &format!("*LearnShell {problem}*\n\n"));
+    }
     let answer = json!({
         "projectId": request.project,
         "lesson": request.lesson,
@@ -160,8 +177,8 @@ pub fn all_messages_path(project: &str) -> String {
     format!("/lessons/messages?project={}", chat::encoded(project))
 }
 
-/// How to teach, how LearnShell works, today's date, the project, the idea, what the learner
-/// showed in the lessons on the ideas it builds on, and what the idea is taught from.
+/// How to teach, how LearnShell works, today's date, the project, the idea, and what the learner
+/// showed in the lessons on the ideas it builds on.
 async fn instructions(library: &Library, request: &Request) -> Result<String, String> {
     let projects = library.request("GET", "/projects", None).await?;
     let project = projects
@@ -188,7 +205,6 @@ async fn instructions(library: &Library, request: &Request) -> Result<String, St
         let _ = write!(text, "\nIt builds on: {}\n", described.join("; "));
         text.push_str(&shown_on(library, request).await?);
     }
-    text.push_str(&material(library, request).await);
     Ok(text)
 }
 
@@ -215,21 +231,18 @@ async fn shown_on(library: &Library, request: &Request) -> Result<String, String
 }
 
 /// The sources the idea was built from and its questions from practice exams, as the graph keeps
-/// them. Empty when it has none, or on a server from before ideas kept them.
-async fn material(library: &Library, request: &Request) -> String {
-    let Ok(graph) = library
+/// them. Empty when it has none; an error on a server from before ideas kept them.
+async fn material(library: &Library, request: &Request) -> Result<String, String> {
+    let graph = library
         .request("GET", &graph::graph_path(&request.project), None)
-        .await
-    else {
-        return String::new();
-    };
+        .await?;
     let Some(idea) = graph["ideas"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|idea| idea["title"] == request.lesson.as_str())
     else {
-        return String::new();
+        return Ok(String::new());
     };
     let sources = library
         .request("GET", &knowledge::sources_path(&request.project), None)
@@ -276,7 +289,7 @@ async fn material(library: &Library, request: &Request) -> String {
             );
         }
     }
-    text
+    Ok(text)
 }
 
 /// The learner's answers in every lesson on `idea`, each after the question it answered, oldest
@@ -508,14 +521,14 @@ Why?
             model: "haiku".into(),
         };
         assert_eq!(
-            material(&library, &request("Keys")).await,
+            material(&library, &request("Keys")).await.unwrap(),
             "\n# What it's taught from\n\n\
              The sources in the knowledge base it was built from: Lecture 2; Mock exam\n\
              \n# Practice exam questions on it\n\n\
              Prepare the learner for exactly these, and ask your own questions in the same format.\n\
              \n## Question 1 (single choice; from Mock exam)\n\nWhich is a key?\n- A\n- B\n"
         );
-        assert_eq!(material(&library, &request("Joins")).await, "");
+        assert_eq!(material(&library, &request("Joins")).await.unwrap(), "");
     }
 
     #[test]

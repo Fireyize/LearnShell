@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::{
     graph,
     knowledge::{self, Locks},
-    library::Library,
+    library::{self, Library},
 };
 
 /// What the agents are told, in files the owner can edit. The app text comes after the chat's role.
@@ -128,12 +128,21 @@ pub async fn send(
         Some(lock) => Some(lock.lock().await),
         None => None,
     };
+    let mut problems = Vec::new();
     let shelf = match message.project.as_deref() {
-        Some(project) => knowledge::lay_out(library, &folder, project).await,
+        Some(project) => given(
+            knowledge::lay_out(library, &folder, project).await,
+            "the knowledge base and the idea graph",
+            &mut problems,
+        ),
         None => None,
     };
     let graph = match (message.project.as_deref(), &shelf) {
-        (Some(project), Some(shelf)) => graph::lay_out(library, &folder, project, shelf).await,
+        (Some(project), Some(shelf)) => given(
+            graph::lay_out(library, &folder, project, shelf).await,
+            "the idea graph",
+            &mut problems,
+        ),
         _ => None,
     };
     let context = notes([
@@ -165,10 +174,9 @@ pub async fn send(
     )
     .await;
     // What the agent changed is taken in even when its answer failed halfway.
-    let problems = match (message.project.as_deref(), shelf) {
-        (Some(project), Some(shelf)) => take_back(library, &folder, project, shelf, graph).await,
-        _ => Vec::new(),
-    };
+    if let (Some(project), Some(shelf)) = (message.project.as_deref(), shelf) {
+        problems.extend(take_back(library, &folder, project, shelf, graph).await);
+    }
     let mut reply = reply?;
     for problem in problems {
         let _ = write!(reply.text, "\n\n*LearnShell {problem}*");
@@ -213,12 +221,34 @@ async fn take_back(
     }
 }
 
+/// What was laid out for the agent, or `None`. When the server is too old to give `what`, the
+/// learner is told so with the answer.
+pub(crate) fn given<T>(
+    laid: Result<T, String>,
+    what: &str,
+    problems: &mut Vec<String>,
+) -> Option<T> {
+    laid.map_err(|error| {
+        if library::too_old(&error) {
+            problems.push(format!("couldn't give the agent {what}: {error}"));
+        }
+    })
+    .ok()
+}
+
 /// One chat's own folder. It's made when the chat gets its first message.
 pub(crate) fn chat_folder(chats: &Path, project: Option<&str>) -> PathBuf {
     chats.join(match project {
         Some(id) => format!("project-{}", encoded(id)),
         None => "general".into(),
     })
+}
+
+/// Where a picture attached to a chat is, if `name` is one of the chat's files and still there.
+pub fn attached_image(chats: &Path, project: Option<&str>, name: &str) -> Option<PathBuf> {
+    let path = chat_folder(chats, project).join("files").join(name);
+    let plain = Path::new(name).file_name() == Some(name.as_ref());
+    (plain && attachments::is_image(&path) && path.is_file()).then_some(path)
 }
 
 /// Checks a dropped or pasted file, for the screens to show before it's sent.
@@ -528,7 +558,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Folders, Message, attach, describe, files_note, messages_path, prompt, safe_file_name, send,
+        Folders, Message, attach, attached_image, describe, files_note, given, messages_path,
+        prompt, safe_file_name, send,
     };
     use crate::library::Library;
 
@@ -805,6 +836,47 @@ mod tests {
              <files_in_this_chat/>\n\n\
              The learner's new message:\n\n(The learner sent the files without a message.)"
         );
+    }
+
+    #[test]
+    fn a_server_too_old_for_what_the_agent_needs_is_named_with_the_answer() {
+        let too_old = "the server doesn't know this yet. Update it to the newest version";
+        let mut problems = Vec::new();
+        assert_eq!(
+            given::<()>(Err(too_old.into()), "the idea graph", &mut problems),
+            None
+        );
+        assert_eq!(
+            given::<()>(
+                Err("can't reach the server".into()),
+                "the idea graph",
+                &mut problems
+            ),
+            None
+        );
+        assert_eq!(given(Ok(1), "the idea graph", &mut problems), Some(1));
+        assert_eq!(
+            problems,
+            [format!("couldn't give the agent the idea graph: {too_old}")]
+        );
+    }
+
+    #[test]
+    fn only_a_chats_own_pictures_are_found() {
+        let dir = TempDir::new().unwrap();
+        let files = dir.path().join("project-ml").join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        for name in ["shot.PNG", "notes.md"] {
+            std::fs::write(files.join(name), "x").unwrap();
+        }
+        std::fs::write(dir.path().join("outside.png"), "x").unwrap();
+        let found = |project, name| attached_image(dir.path(), project, name);
+        assert_eq!(found(Some("ml"), "shot.PNG"), Some(files.join("shot.PNG")));
+        assert_eq!(found(Some("ml"), "notes.md"), None, "not a picture");
+        assert_eq!(found(Some("ml"), "gone.png"), None, "deleted");
+        assert_eq!(found(None, "shot.PNG"), None, "another chat's");
+        assert_eq!(found(Some("ml"), "../../outside.png"), None);
+        assert_eq!(found(Some("ml"), "..\\..\\outside.png"), None);
     }
 
     #[test]

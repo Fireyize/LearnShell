@@ -7,7 +7,10 @@ mod lesson;
 mod library;
 mod update;
 
-use std::{path::PathBuf, time::SystemTime};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use chat::{Folders, Sent};
 use knowledge::Locks;
@@ -218,25 +221,60 @@ struct Attachment {
     name: String,
     /// Why it can't be attached.
     problem: Option<String>,
+    /// Whether it's a picture the window may show.
+    image: bool,
 }
 
 /// Checks files dropped on a chat.
 #[tauri::command]
-async fn check_attachments(paths: Vec<PathBuf>) -> Result<Vec<Attachment>, String> {
+async fn check_attachments(app: AppHandle, paths: Vec<PathBuf>) -> Result<Vec<Attachment>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         paths
             .into_iter()
-            .map(|path| Attachment {
-                name: path
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-                problem: chat::check(&path).err(),
-                path,
+            .map(|path| {
+                let problem = chat::check(&path).err();
+                Attachment {
+                    name: path
+                        .file_name()
+                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                    image: problem.is_none() && is_image_shown(&app, &path),
+                    problem,
+                    path,
+                }
             })
             .collect()
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+/// Where the pictures among a chat's attached files are, for the window to show: `None` for a file
+/// that isn't one or is gone.
+#[tauri::command]
+async fn chat_images(
+    app: AppHandle,
+    folders: State<'_, Folders>,
+    project: Option<String>,
+    names: Vec<String>,
+) -> Result<Vec<Option<PathBuf>>, String> {
+    let chats = folders.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        names
+            .iter()
+            .map(|name| {
+                chat::attached_image(&chats, project.as_deref(), name)
+                    .filter(|path| is_image_shown(&app, path))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Lets the window load the picture at `path`, and only that file, if it is one.
+fn is_image_shown(app: &AppHandle, path: &Path) -> bool {
+    learnshell_agents::attachments::is_image(path)
+        && app.asset_protocol_scope().allow_file(path).is_ok()
 }
 
 /// Keeps a file pasted into a chat until it's sent, and returns where it waits. The body is the
@@ -368,6 +406,7 @@ pub fn run() {
             sources_add_link,
             sources_add_text,
             check_attachments,
+            chat_images,
             paste_attachment,
             api,
             seed_local,
