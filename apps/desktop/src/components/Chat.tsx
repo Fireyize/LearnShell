@@ -14,6 +14,7 @@ import {
 } from "../lib/commands";
 import { useFileDrop } from "../lib/useFileDrop";
 import { ChatBar, chatHotkey } from "./ChatBar";
+import { ImageView } from "./ImageView";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -243,6 +244,7 @@ function Files({
 function FileTile({ file, onRemove }: { file: Shown; onRemove?: () => void }) {
   // A picture that won't load shows its name instead.
   const [broken, setBroken] = useState(false);
+  const [large, setLarge] = useState(false);
   const remove = onRemove && (
     <button
       onClick={onRemove}
@@ -255,12 +257,15 @@ function FileTile({ file, onRemove }: { file: Shown; onRemove?: () => void }) {
   if (file.image && !broken) {
     return (
       <span className="relative animate-pop">
-        <img
-          src={file.image}
-          alt={file.name}
-          onError={() => setBroken(true)}
-          className="block h-16 max-w-40 rounded-lg border border-line object-cover"
-        />
+        <button onClick={() => setLarge(true)} aria-label={`Show ${file.name} bigger`} className="block">
+          <img
+            src={file.image}
+            alt={file.name}
+            onError={() => setBroken(true)}
+            className="block h-16 max-w-40 rounded-lg border border-line object-cover"
+          />
+        </button>
+        {large && <ImageView src={file.image} alt={file.name} onClose={() => setLarge(false)} />}
         {remove && <span className="absolute top-1 right-1 rounded-md bg-black/70 text-xs text-muted">{remove}</span>}
       </span>
     );

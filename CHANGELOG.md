@@ -27,6 +27,7 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - Opening a source on the project page no longer fades the screen.
 - The project page's header sits on a faint card in the project's colour, so it reads apart from the graph or source below.
 - Attached images show as small pictures in the chats, both while they wait above the text box and on the sent message. Other files keep their name.
+- Click an attached image in a chat to see it large on black, fitted to the window. Click anywhere or press Escape to close it.
 - When the server is too old to give the project chat its knowledge base or idea graph, or a lesson its idea's material, the answer says so and asks to update the server, instead of the agent quietly working without it.
 
 ## [0.1.0] - 2026-12-06
