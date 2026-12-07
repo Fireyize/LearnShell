@@ -22,6 +22,7 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - The project chat builds the idea graph from the knowledge base and keeps it up to date: the lectures set the order, ideas link across lectures where one needs another, and each idea remembers the sources it was built from. Hand it more sources later and it works them in. A practice exam is the strongest hint: the chat attaches each exam question to the ideas it tests, with its format, and adds ideas the graph lacks. The server needs this version for it.
 - Lessons teach from the sources their idea was built from, and practise for that idea's exam questions in the exam's format: multiple choice if the exam is, open questions if not.
 - Hover an idea to see the sources it was built from; click one to open it with the idea marked.
+- Lessons show what the chats show: the agent and model picker, the token count, this week's usage and the cache flame. Start a new lesson on the same idea with the pencil button or Ctrl+N; the old one stays, and the clock button or Ctrl+H lists the earlier lessons to go back to. The teacher still sees your answers from every lesson on the ideas it builds on. The server needs this version for it.
 
 ## [0.1.0] - 2026-12-06
 

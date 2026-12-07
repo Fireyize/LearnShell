@@ -1,10 +1,10 @@
 //! Lessons: an agent teaches one idea of a project, one small step at a time, and ends each step
 //! with a question it picks itself. Both sides are saved under the idea, so the learner's answers
-//! and reasoning stay with it.
+//! and reasoning stay with it. An idea can have many lessons; a new one keeps the earlier ones.
 //!
 //! A lesson's agent starts in the project chat's folder, so it can read the files attached there.
 
-use std::fmt::Write as _;
+use std::{collections::HashMap, fmt::Write as _};
 
 use chrono::Local;
 use learnshell_agents::{Agent, Progress, Turn};
@@ -32,6 +32,8 @@ pub struct Request {
     pub project: String,
     /// The idea the lesson teaches.
     pub lesson: String,
+    /// Which of the idea's lessons; `None` for the one in use.
+    pub chat: Option<String>,
     /// The ideas this one builds on.
     pub builds_on: Vec<Prerequisite>,
     /// The learner's answer or message. `None` starts the lesson, or answers the learner's last
@@ -61,21 +63,25 @@ pub async fn send(
     let earlier = library
         .request(
             "GET",
-            &messages_path(&request.project, &request.lesson),
+            &messages_path(&request.project, &request.lesson, request.chat.as_deref()),
             None,
         )
         .await?;
     let mut earlier = earlier.as_array().map_or(&[][..], Vec::as_slice);
-    let text = match (&request.text, earlier.split_last()) {
+    // The answer goes to the lesson the question went to, even if the learner started another since.
+    let (text, chat) = match (&request.text, earlier.split_last()) {
         (Some(text), _) => {
-            save(library, &request, text).await?;
-            text.as_str()
+            let mine = save(library, &request, text).await?;
+            (text.as_str(), mine["chatId"].clone())
         }
-        (None, None) => START,
+        (None, None) => (START, json!(request.chat)),
         // The learner's last message got no answer, for example when the agent failed: try again.
         (None, Some((last, before))) if last["author"] == "you" => {
             earlier = before;
-            last["text"].as_str().unwrap_or_default()
+            (
+                last["text"].as_str().unwrap_or_default(),
+                last["chatId"].clone(),
+            )
         }
         (None, Some(_)) => return Err("the lesson has started already".into()),
     };
@@ -109,6 +115,7 @@ pub async fn send(
     let answer = json!({
         "projectId": request.project,
         "lesson": request.lesson,
+        "chatId": chat,
         "agent": request.agent,
         "model": request.model,
     });
@@ -118,18 +125,32 @@ pub async fn send(
 /// Saves the learner's message in the lesson.
 async fn save(library: &Library, request: &Request, text: &str) -> Result<Value, String> {
     let message = json!({
-        "projectId": request.project, "lesson": request.lesson, "author": "you", "text": text
+        "projectId": request.project, "lesson": request.lesson, "chatId": request.chat,
+        "author": "you", "text": text
     });
     library
         .request("POST", "/lessons/messages", Some(&message))
         .await
 }
 
-/// Where one lesson's messages are read.
-pub fn messages_path(project: &str, lesson: &str) -> String {
-    format!(
+/// Where one lesson's messages are read: `chat`, or the idea's lesson in use.
+pub fn messages_path(project: &str, lesson: &str, chat: Option<&str>) -> String {
+    let path = format!(
         "{}&lesson={}",
         all_messages_path(project),
+        chat::encoded(lesson)
+    );
+    match chat {
+        Some(chat) => format!("{path}&chat={}", chat::encoded(chat)),
+        None => path,
+    }
+}
+
+/// Where an idea's lessons are listed, last written in first.
+pub fn lessons_path(project: &str, lesson: &str) -> String {
+    format!(
+        "/lessons?project={}&lesson={}",
+        chat::encoded(project),
         chat::encoded(lesson)
     )
 }
@@ -258,22 +279,27 @@ async fn material(library: &Library, request: &Request) -> String {
     text
 }
 
-/// The learner's answers in the lesson on `idea`, each after the question it answered, oldest
+/// The learner's answers in every lesson on `idea`, each after the question it answered, oldest
 /// first. The newest ones are kept, up to about `max` characters.
 fn answers_on(messages: &[Value], idea: &str, max: usize) -> Vec<String> {
     let mut answers = Vec::new();
-    let mut question = "";
+    // The open question in each lesson on the idea: one isn't answered in another, and the learner
+    // can go back to an earlier lesson after a newer one.
+    let mut questions: HashMap<&str, &str> = HashMap::new();
     for message in messages.iter().filter(|message| message["lesson"] == idea) {
         let text = message["text"].as_str().unwrap_or_default().trim();
+        let question = questions
+            .entry(message["chatId"].as_str().unwrap_or_default())
+            .or_default();
         if message["author"] == "agent" {
-            question = text.rfind("<question").map_or("", |start| &text[start..]);
+            *question = text.rfind("<question").map_or("", |start| &text[start..]);
         } else if !text.is_empty() {
             answers.push(if question.is_empty() {
                 format!("Their message: {text}")
             } else {
                 format!("{question}\nTheir answer: {text}")
             });
-            question = "";
+            *question = "";
         }
     }
     let mut kept = 0;
@@ -294,7 +320,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{Prerequisite, Request, answers_on, material, messages_path, send};
+    use super::{Prerequisite, Request, answers_on, lessons_path, material, messages_path, send};
     use crate::{chat::Folders, library::Library};
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
@@ -324,6 +350,7 @@ mod tests {
             let request = |text: Option<&str>| Request {
                 project: "ml".into(),
                 lesson: lesson.into(),
+                chat: None,
                 builds_on: vec![Prerequisite {
                     title: "Gradient".into(),
                     state: "solid".into(),
@@ -358,10 +385,32 @@ mod tests {
             .unwrap();
             assert_ne!(reply.message["text"].as_str().unwrap(), "");
             let saved = library
-                .request("GET", &messages_path("ml", lesson), None)
+                .request("GET", &messages_path("ml", lesson, None), None)
                 .await
                 .unwrap();
             assert_eq!(saved.as_array().unwrap().len(), 3, "{agent:?}");
+
+            // A second lesson on the same idea starts fresh, and the first stays to go back to.
+            let fresh = json!({ "projectId": "ml", "lesson": lesson });
+            library
+                .request("POST", "/lessons", Some(&fresh))
+                .await
+                .unwrap();
+            let second = send(&library, &folders, &locks, request(None), |_| {})
+                .await
+                .unwrap();
+            assert_ne!(second.message["chatId"], saved[0]["chatId"], "{agent:?}");
+            let shown = library
+                .request("GET", &messages_path("ml", lesson, None), None)
+                .await
+                .unwrap();
+            assert_eq!(shown.as_array().unwrap().len(), 1, "{agent:?}");
+            let lessons = library
+                .request("GET", &lessons_path("ml", lesson), None)
+                .await
+                .unwrap();
+            assert_eq!(lessons.as_array().unwrap().len(), 2, "{agent:?}");
+            assert_eq!(lessons[1]["id"], saved[0]["chatId"], "{agent:?}");
         }
     }
 
@@ -394,6 +443,27 @@ mod tests {
         assert_eq!(
             answers_on(&messages, "Learning rate", 1_000),
             Vec::<String>::new()
+        );
+
+        let mut earlier = message(
+            "Gradient",
+            "agent",
+            "<question kind=\"open\">
+Why?
+</question>",
+        );
+        earlier["chatId"] = json!("first");
+        let mut later = message("Gradient", "you", "Starting again.");
+        later["chatId"] = json!("second");
+        let mut back = message("Gradient", "you", "Because it's downhill.");
+        back["chatId"] = json!("first");
+        assert_eq!(
+            answers_on(&[earlier, later, back], "Gradient", 1_000),
+            [
+                "Their message: Starting again.",
+                "<question kind=\"open\">\nWhy?\n</question>\nTheir answer: Because it's downhill."
+            ],
+            "a question is answered only in its own lesson, also after going back to it"
         );
     }
 
@@ -431,6 +501,7 @@ mod tests {
         let request = |lesson: &str| Request {
             project: "db".into(),
             lesson: lesson.into(),
+            chat: None,
             builds_on: Vec::new(),
             text: None,
             agent: Agent::ClaudeCode,
@@ -450,8 +521,12 @@ mod tests {
     #[test]
     fn lesson_names_are_safe_in_the_path() {
         assert_eq!(
-            messages_path("ml", "Chain rule & more"),
+            messages_path("ml", "Chain rule & more", None),
             "/lessons/messages?project=ml&lesson=Chain%20rule%20%26%20more"
+        );
+        assert_eq!(
+            messages_path("ml", "Gradient", Some("a b")),
+            "/lessons/messages?project=ml&lesson=Gradient&chat=a%20b"
         );
     }
 }

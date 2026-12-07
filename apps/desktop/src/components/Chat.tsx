@@ -1,21 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Icon } from "../icons/Icon";
-import { setAgentChoice, useAgentChoice, type AgentChoice, type AgentOption } from "../lib/agentChoice";
+import { useAgentChoice } from "../lib/agentChoice";
 import { useChat } from "../lib/chats";
-import {
-  AGENT_NAMES,
-  chatList,
-  checkAttachments,
-  pasteAttachment,
-  type AgentId,
-  type Attachment,
-  type ChatMessage,
-  type ChatSummary,
-} from "../lib/commands";
+import { chatList, checkAttachments, pasteAttachment, type Attachment } from "../lib/commands";
 import { useFileDrop } from "../lib/useFileDrop";
-import { useChatCache, useWeek, type ChatCache } from "../lib/usage";
+import { ChatBar, chatHotkey } from "./ChatBar";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -41,18 +31,15 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   const stick = useRef(true);
   const busy = reply !== null;
 
+  const list = useCallback(() => chatList(project), [project]);
   // Ctrl+N starts a new chat and Ctrl+H shows the earlier ones, while working in this chat.
-  const onChatKey = (event: React.KeyboardEvent) => {
-    if (!(event.ctrlKey || event.metaKey) || busy) return;
-    const key = event.key.toLowerCase();
-    if (key === "n") {
-      event.preventDefault();
-      void start();
-    } else if (key === "h") {
-      event.preventDefault();
-      setHistoryOpen((value) => !value);
-    }
-  };
+  const onChatKey = (event: React.KeyboardEvent) =>
+    chatHotkey(
+      event,
+      busy,
+      () => void start(),
+      () => setHistoryOpen((value) => !value),
+    );
 
   const attach = async (paths: string[]) => {
     try {
@@ -163,41 +150,25 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               compact ? "max-h-[45vh] min-h-16" : "max-h-[40vh] min-h-20 text-base"
             }`}
           />
-          <div className="flex items-center justify-between gap-3 px-4 pb-3 text-xs text-faint">
-            <AgentPicker options={options} choice={choice} />
-            <div className="flex shrink-0 items-center gap-1">
-              {!compact && (
-                <span className="mr-3">
-                  <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
-                </span>
-              )}
-              <Usage
-                messages={messages}
-                agent={choice?.agent}
-                chat={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
-              />
-              <History
-                project={project}
-                shown={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
-                open={historyOpen}
-                setOpen={setHistoryOpen}
-                disabled={busy}
-                onPick={(id) => {
-                  setHistoryOpen(false);
-                  open(id);
-                }}
-              />
-              <button
-                onClick={() => void start()}
-                disabled={busy || messages?.length === 0}
-                title="New chat (Ctrl+N). This one stays in the earlier chats."
-                aria-label="New chat"
-                className="rounded p-1 transition-colors hover:text-text disabled:opacity-40 disabled:hover:text-faint"
-              >
-                <Icon name="compose" className="size-4" />
-              </button>
-            </div>
-          </div>
+          <ChatBar
+            talk="chat"
+            options={options}
+            choice={choice}
+            messages={messages}
+            shown={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
+            list={list}
+            busy={busy}
+            historyOpen={historyOpen}
+            setHistoryOpen={setHistoryOpen}
+            onOpen={open}
+            onStart={() => void start()}
+          >
+            {!compact && (
+              <span className="mr-3">
+                <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
+              </span>
+            )}
+          </ChatBar>
         </div>
       </div>
 
@@ -271,230 +242,5 @@ function Steps({ steps }: { steps: string[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Rounds a token count to something quick to read: 950, 12.4k, 1.2M. */
-function tokenCount(tokens: number): string {
-  if (tokens < 1000) return String(tokens);
-  if (tokens < 1_000_000) return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k`;
-  return `${(tokens / 1_000_000).toFixed(1)}M`;
-}
-
-/**
- * How big this chat has grown, from the agent's last answer, and how much of the week's limit the
- * agent has used. Every message sends the whole chat along, so a big chat costs that much each time.
- */
-function Usage({
-  messages,
-  agent,
-  chat,
-}: {
-  messages: ChatMessage[] | null;
-  agent: AgentId | undefined;
-  chat: string | null;
-}) {
-  const week = useWeek(agent);
-  const cache = useChatCache(chat);
-  const tokens = messages?.findLast((message) => message.tokens != null)?.tokens ?? null;
-  if (tokens === null && !week) return null;
-  const resets = week?.resetsAt
-    ? new Date(week.resetsAt * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })
-    : null;
-  const title = [
-    tokens !== null &&
-      `Each message in this chat sends about ${tokens.toLocaleString()} tokens. A new chat starts small again.`,
-    week &&
-      agent &&
-      `${Math.round(week.percent)}% of this week's ${AGENT_NAMES[agent]} limit used${resets ? `; it starts over ${resets}` : ""}.`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  return (
-    <span className="mr-1 flex cursor-default items-center gap-1 tabular-nums">
-      {cache && <CacheFlame cache={cache} />}
-      <span title={title}>
-        {tokens !== null && tokenCount(tokens)}
-        {tokens !== null && week && " · "}
-        {week && `week ${Math.round(week.percent)}%`}
-      </span>
-    </span>
-  );
-}
-
-/** Share of a turn read from the cache that counts as cached. */
-const CACHED_SHARE = 0.5;
-
-/**
- * A flame, lit while the chat is cached: the agent's last answer read most of it from its cache,
- * and the cache still lasts, so the next message costs far less.
- */
-function CacheFlame({ cache }: { cache: ChatCache }) {
-  const ends = cache.at + cache.ttl * 1000;
-  const [, redraw] = useState(0);
-  useEffect(() => {
-    const left = ends - Date.now();
-    if (left <= 0) return;
-    const timer = setTimeout(() => redraw((n) => n + 1), Math.min(left, 60_000));
-    return () => clearTimeout(timer);
-  });
-  const share = Math.round((cache.cached / cache.input) * 100);
-  const minutes = Math.ceil((ends - Date.now()) / 60_000);
-  const lit = cache.cached / cache.input >= CACHED_SHARE && minutes > 0;
-  const title = lit
-    ? `Cached: the last answer read ${share}% of this chat from the agent's cache. A message in the next ${minutes} min costs far less.`
-    : minutes > 0
-      ? `Not cached: the last answer read only ${share}% of this chat from the agent's cache.`
-      : "Not cached any more: the cache ran out, so the next message reads the whole chat at full cost.";
-  return (
-    <span title={title} className={`transition-opacity ${lit ? "" : "opacity-40 grayscale"}`}>
-      <Icon name="cache" className="size-3.5" />
-    </span>
-  );
-}
-
-/** The earlier chats, to go back to one. */
-function History({
-  project,
-  shown,
-  open,
-  setOpen,
-  disabled,
-  onPick,
-}: {
-  project: string | null;
-  /** The chat on screen. */
-  shown: string | null;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  disabled: boolean;
-  onPick: (id: string) => void;
-}) {
-  const [chats, setChats] = useState<ChatSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setError(null);
-    chatList(project).then(setChats, (reason) => setError(String(reason)));
-    const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, project, setOpen]);
-
-  return (
-    <div ref={root} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        disabled={disabled}
-        title="Earlier chats (Ctrl+H)"
-        aria-label="Earlier chats"
-        className="rounded p-1 transition-colors hover:text-text disabled:opacity-40 disabled:hover:text-faint"
-      >
-        <Icon name="history" className="size-4" />
-      </button>
-      {open && (
-        <div className="absolute right-0 bottom-full z-10 mb-2 max-h-80 w-72 animate-pop overflow-y-auto rounded-xl border border-line bg-raised p-1.5 text-sm text-text shadow-2xl shadow-black">
-          {error && <p className="px-2.5 py-1.5 text-muted">{error}</p>}
-          {chats?.length === 0 && <p className="px-2.5 py-1.5 text-muted">No chats yet.</p>}
-          {chats?.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => onPick(item.id)}
-              className={`flex w-full items-baseline gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-hover ${
-                item.id === shown ? "bg-hover" : "text-muted"
-              }`}
-            >
-              <span className="min-w-0 flex-1 truncate">{item.title || "Files"}</span>
-              <span className="shrink-0 text-xs text-faint">{when(item.updatedAt)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A time as "14:02" today, otherwise "5 Dec". */
-function when(iso: string): string {
-  const date = new Date(iso);
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-/** The agent and model under the chat box; clicking it lists the others to pick from. */
-function AgentPicker({ options, choice }: { options: AgentOption[] | null; choice: AgentChoice | null }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  if (!options) return <span>Looking for agents…</span>;
-  if (!choice) return <span>No agent found. Install Claude Code or Codex and sign in.</span>;
-
-  const modelName = (option: AgentOption | undefined, id: string) =>
-    option?.models.find((model) => model.id === id)?.name ?? id;
-  const current = options.find((option) => option.agent === choice.agent);
-
-  return (
-    <div ref={root} className="relative min-w-0">
-      <button
-        onClick={() => setOpen((value) => !value)}
-        className="truncate rounded transition-colors hover:text-text"
-      >
-        {AGENT_NAMES[choice.agent]} · {modelName(current, choice.model)}
-      </button>
-      {open && (
-        <div className="absolute bottom-full left-0 z-10 mb-2 w-56 animate-pop rounded-xl border border-line bg-raised p-1.5 text-sm text-text shadow-2xl shadow-black">
-          {options.map((option) => (
-            <div key={option.agent} className="py-1">
-              <p className="px-2.5 pb-1 text-xs text-faint">{AGENT_NAMES[option.agent]}</p>
-              {option.models.map((model) => {
-                const active = option.agent === choice.agent && model.id === choice.model;
-                return (
-                  <button
-                    key={model.id}
-                    onClick={() => {
-                      setAgentChoice({ agent: option.agent, model: model.id });
-                      setOpen(false);
-                    }}
-                    className={`block w-full rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-hover ${
-                      active ? "bg-hover" : "text-muted"
-                    }`}
-                  >
-                    {model.name}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }

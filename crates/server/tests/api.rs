@@ -457,6 +457,147 @@ async fn each_lesson_keeps_its_own_messages_apart_from_the_chat() {
 }
 
 #[tokio::test]
+async fn a_new_lesson_keeps_the_old_ones_on_the_idea() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let say = |lesson: &str, chat: Value, text: &str| json!({ "projectId": "ml", "lesson": lesson, "chatId": chat, "author": "you", "text": text });
+    let (_, first) = call(
+        &app,
+        "POST",
+        "/api/lessons/messages",
+        None,
+        Some(say("Gradient", Value::Null, "Why minus?")),
+    )
+    .await;
+    assert!(
+        first["chatId"].is_string(),
+        "a lesson message has its lesson"
+    );
+    call(
+        &app,
+        "POST",
+        "/api/lessons/messages",
+        None,
+        Some(say("Chain rule", Value::Null, "Why multiply?")),
+    )
+    .await;
+
+    let fresh = json!({ "projectId": "ml", "lesson": "Gradient" });
+    let (status, started) = call(&app, "POST", "/api/lessons", None, Some(fresh.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, again) = call(&app, "POST", "/api/lessons", None, Some(fresh)).await;
+    assert_eq!(
+        again["id"], started["id"],
+        "an empty lesson in use is reused"
+    );
+    let current = "/api/lessons/messages?project=ml&lesson=Gradient";
+    let (_, shown) = call(&app, "GET", current, None, None).await;
+    assert_eq!(shown, json!([]), "the new lesson is the one in use");
+    call(
+        &app,
+        "POST",
+        "/api/lessons/messages",
+        None,
+        Some(say("Gradient", Value::Null, "Why steepest?")),
+    )
+    .await;
+    let (_, shown) = call(&app, "GET", current, None, None).await;
+    assert_eq!(shown[0]["chatId"], started["id"]);
+
+    let (_, lessons) = call(
+        &app,
+        "GET",
+        "/api/lessons?project=ml&lesson=Gradient",
+        None,
+        None,
+    )
+    .await;
+    let titles: Vec<&str> = lessons
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lesson| lesson["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Why steepest?", "Why minus?"],
+        "last written in first"
+    );
+    assert_eq!(lessons[0]["lesson"], "Gradient");
+    let (_, chats) = call(&app, "GET", "/api/chats?project=ml", None, None).await;
+    assert_eq!(chats, json!([]), "lessons aren't chats");
+
+    let old = first["chatId"].as_str().unwrap();
+    let uri = format!("/api/lessons/messages?project=ml&lesson=Gradient&chat={old}");
+    let (_, earlier) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(earlier[0]["text"], "Why minus?");
+    assert_eq!(earlier.as_array().unwrap().len(), 1);
+    let (_, every) = call(&app, "GET", "/api/lessons/messages?project=ml", None, None).await;
+    assert_eq!(
+        every.as_array().unwrap().len(),
+        3,
+        "every lesson's answers stay readable"
+    );
+    let uri = format!("/api/messages?project=ml&chat={old}");
+    let (_, leaked) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(leaked, json!([]), "a lesson can't be read as a chat");
+
+    for (uri, bad) in [
+        (
+            "/api/lessons/messages",
+            say("Chain rule", json!(old), "Wrong idea"),
+        ),
+        (
+            "/api/messages",
+            json!({ "projectId": "ml", "chatId": old, "author": "you", "text": "Hi" }),
+        ),
+        ("/api/lessons", json!({ "projectId": "ml" })),
+    ] {
+        let (status, _) = call(&app, "POST", uri, None, Some(bad)).await;
+        assert!(status.is_client_error(), "{uri}: {status}");
+    }
+}
+
+#[tokio::test]
+async fn import_keeps_each_lesson_apart() {
+    let (app, _dir) = server(None).await;
+    let mut os = project(&json!("c1"));
+    os["id"] = json!("os");
+    let lesson = |id: &str, at: &str| json!({ "id": id, "projectId": "os", "lesson": "Threads", "createdAt": at, "updatedAt": at });
+    let message = |id: &str, chat: &str, at: &str| json!({ "id": id, "projectId": "os", "lesson": "Threads", "chatId": chat, "author": "you", "text": id, "createdAt": at });
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [os],
+        "chats": [lesson("old", "2026-12-01T10:00:00.000Z"), lesson("new", "2026-12-02T10:00:00.000Z")],
+        "messages": [
+            message("m1", "old", "2026-12-01T10:00:00.000Z"),
+            message("m2", "new", "2026-12-02T10:00:00.000Z"),
+        ]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, lessons) = call(
+        &app,
+        "GET",
+        "/api/lessons?project=os&lesson=Threads",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(lessons[0]["id"], "new", "each lesson moves on its own");
+    assert_eq!(lessons[1]["id"], "old");
+    let (_, shown) = call(
+        &app,
+        "GET",
+        "/api/lessons/messages?project=os&lesson=Threads",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(shown[0]["id"], "m2");
+}
+
+#[tokio::test]
 async fn import_brings_the_chats_along_with_their_times() {
     let (app, _dir) = server(None).await;
     let mut ml = project(&json!("c1"));

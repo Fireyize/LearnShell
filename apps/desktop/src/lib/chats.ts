@@ -5,6 +5,7 @@ import {
   chatMessages,
   lessonMessages,
   newChat,
+  newLesson,
   sendChat,
   sendLesson,
   type AgentId,
@@ -26,7 +27,7 @@ export interface ChatState {
   /** What the agent did so far while it answers, newest last. */
   steps: string[];
   error: string | null;
-  /** The earlier chat shown; `null` for the one in use. */
+  /** The earlier chat or lesson shown; `null` for the one in use. */
   chat: string | null;
 }
 
@@ -110,12 +111,42 @@ function useTalk(key: string, read: () => Promise<ChatMessage[]>): ChatState {
 }
 
 /**
+ * Which of a place's chats is shown: the one in use, or an earlier one the learner opened. `open`
+ * shows an earlier one; `start` begins a fresh one with `begin`, and the old one stays.
+ */
+function useSwitch(key: string, what: string, begin: () => Promise<unknown>) {
+  const chat = useSyncExternalStore(subscribe, () => talks.get(key)?.chat ?? null);
+
+  /** Shows an earlier one; writing in it makes it the one in use again. */
+  const open = useCallback(
+    (id: string) => {
+      if (talks.get(key)?.reply != null) return;
+      change(key, { chat: id, messages: null, error: null });
+    },
+    [key],
+  );
+
+  const start = useCallback(async () => {
+    if (talks.get(key)?.reply != null) return;
+    try {
+      await begin();
+      change(key, { chat: null, messages: [], error: null });
+    } catch (error) {
+      change(key, { error: `Couldn't start a new ${what}: ${String(error)}` });
+    }
+  }, [key, what, begin]);
+
+  return { chat, open, start };
+}
+
+/**
  * One chat: the general one without a project, otherwise that project's. Shows the chat in use
  * unless the learner opened an earlier one; a new chat keeps the old ones.
  */
 export function useChat(project: string | null) {
   const key = `chat:${project ?? ""}`;
-  const chat = useSyncExternalStore(subscribe, () => talks.get(key)?.chat ?? null);
+  const begin = useCallback(() => newChat(project), [project]);
+  const { chat, open, start } = useSwitch(key, "chat", begin);
   const read = useCallback(() => chatMessages(project, chat), [project, chat]);
   const state = useTalk(key, read);
   const { reload } = useLibrary();
@@ -150,36 +181,19 @@ export function useChat(project: string | null) {
     [key, project, chat, read, reload],
   );
 
-  /** Shows an earlier chat; writing in it makes it the one in use again. */
-  const open = useCallback(
-    (id: string) => {
-      if (talks.get(key)?.reply != null) return;
-      change(key, { chat: id, messages: null, error: null });
-    },
-    [key],
-  );
-
-  /** Starts a fresh chat. The old one stays, to go back to. */
-  const start = useCallback(async () => {
-    if (talks.get(key)?.reply != null) return;
-    try {
-      await newChat(project);
-      change(key, { chat: null, messages: [], error: null });
-    } catch (error) {
-      change(key, { error: `Couldn't start a new chat: ${String(error)}` });
-    }
-  }, [key, project]);
-
   return { ...state, send, open, start };
 }
 
 /**
- * One lesson in a project, named by its idea. `send` without text starts the lesson, or answers
+ * A lesson on an idea in a project. Shows the idea's lesson in use unless the learner opened an
+ * earlier one; a new lesson keeps the old ones. `send` without text starts the lesson, or answers
  * the learner's last message again after a failed answer.
  */
 export function useLesson(project: string, lesson: string, buildsOn: Prerequisite[]) {
   const key = `lesson:${project}\n${lesson}`;
-  const read = useCallback(() => lessonMessages(project, lesson), [project, lesson]);
+  const begin = useCallback(() => newLesson(project, lesson), [project, lesson]);
+  const { chat, open, start } = useSwitch(key, "lesson", begin);
+  const read = useCallback(() => lessonMessages(project, lesson, chat), [project, lesson, chat]);
   const state = useTalk(key, read);
 
   const send = useCallback(
@@ -189,12 +203,12 @@ export function useLesson(project: string, lesson: string, buildsOn: Prerequisit
         key,
         text === null ? null : { ...pending(project, text, []), lesson },
         agent,
-        (onProgress) => sendLesson(project, lesson, buildsOn, text, agent, model, onProgress),
+        (onProgress) => sendLesson(project, lesson, chat, buildsOn, text, agent, model, onProgress),
         read,
       );
     },
-    [key, project, lesson, buildsOn, read],
+    [key, project, lesson, chat, buildsOn, read],
   );
 
-  return { ...state, send };
+  return { ...state, send, open, start };
 }

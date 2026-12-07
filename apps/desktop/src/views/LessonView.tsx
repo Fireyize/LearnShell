@@ -1,14 +1,15 @@
 import "katex/dist/katex.min.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { ChatBar, chatHotkey } from "../components/ChatBar";
 import { useLibrary } from "../data/library";
 import type { Project } from "../data/sample";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useLesson } from "../lib/chats";
-import type { Prerequisite } from "../lib/commands";
+import { lessonList, type Prerequisite } from "../lib/commands";
 import { answerText, DONT_KNOW, splitLesson, type Question } from "../lib/question";
 import type { OpenLesson } from "../view";
 
@@ -19,12 +20,21 @@ interface LessonViewProps {
 /** How close to the bottom counts as reading the newest text, so new text keeps it in view. */
 const STICK_PX = 80;
 
-/** A lesson fills the whole window: only the teaching, the questions and the learner's answers. */
+/**
+ * A lesson fills the whole window: only the teaching, the questions and the learner's answers. Like
+ * a chat, an idea keeps its earlier lessons to go back to.
+ */
 export function LessonView({ lesson }: LessonViewProps) {
   const project = useLibrary().projectById(lesson.project);
   const buildsOn = useMemo(() => prerequisites(project, lesson.title), [project, lesson.title]);
-  const { messages, reply, error, send } = useLesson(lesson.project, lesson.title, buildsOn);
+  const { messages, reply, error, chat, send, open: openEarlier, start } = useLesson(
+    lesson.project,
+    lesson.title,
+    buildsOn,
+  );
   const { options, choice } = useAgentChoice();
+  const list = useCallback(() => lessonList(lesson.project, lesson.title), [lesson.project, lesson.title]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [pick, setPick] = useState<string | null>(null);
   const listening = useHeldKey("Alt");
@@ -49,6 +59,24 @@ export function LessonView({ lesson }: LessonViewProps) {
       send(null, choice.agent, choice.model);
     }
   }, [messages, reply, error, choice, send]);
+
+  // Ctrl+N starts a new lesson and Ctrl+H shows the earlier ones; the lesson fills the window.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) =>
+      chatHotkey(
+        event,
+        busy,
+        () => void start(),
+        () => setHistoryOpen((value) => !value),
+      );
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, start]);
+
+  // Another lesson opens at its newest message.
+  useEffect(() => {
+    stick.current = true;
+  }, [chat]);
 
   // A new question starts with nothing picked.
   useEffect(() => setPick(null), [last?.id]);
@@ -142,9 +170,6 @@ export function LessonView({ lesson }: LessonViewProps) {
           )}
           {reply === "" && <p className="animate-pulse text-faint">Thinking…</p>}
           {reply && <Teaching text={reply} answers={null} pick={null} onPick={() => {}} />}
-          {options && !choice && (
-            <p className="text-muted">No agent found. Install Claude Code or Codex and sign in.</p>
-          )}
           {error && (
             <p className="animate-rise text-muted">
               {error}
@@ -162,19 +187,34 @@ export function LessonView({ lesson }: LessonViewProps) {
       </div>
 
       <div className="mx-auto w-full max-w-2xl px-8 pb-6">
-        <textarea
-          ref={input}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
-              submit();
-            }
-          }}
-          placeholder={placeholder}
-          className="min-h-24 w-full resize-none rounded-lg border border-line bg-raised px-3.5 py-3 outline-none placeholder:text-faint focus:border-line-strong"
-        />
+        <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
+          <textarea
+            ref={input}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={placeholder}
+            className="block min-h-24 w-full resize-none bg-transparent px-4 pt-3.5 outline-none placeholder:text-faint"
+          />
+          <ChatBar
+            talk="lesson"
+            options={options}
+            choice={choice}
+            messages={messages}
+            shown={chat ?? messages?.find((message) => message.chatId)?.chatId ?? null}
+            list={list}
+            busy={busy}
+            historyOpen={historyOpen}
+            setHistoryOpen={setHistoryOpen}
+            onOpen={openEarlier}
+            onStart={() => void start()}
+          />
+        </div>
         <div className="mt-2 flex justify-end gap-4 text-xs text-faint">
           {answers.length > 0 && (
             <span>

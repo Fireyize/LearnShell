@@ -59,7 +59,7 @@ export interface ChatMessage {
   id: string;
   /** `null` in the general chat. */
   projectId: string | null;
-  /** The chat it belongs to; `null` in a lesson. */
+  /** The chat or lesson it belongs to. */
   chatId?: string | null;
   /** The idea a lesson's message belongs to; `null` in a chat. */
   lesson?: string | null;
@@ -107,10 +107,12 @@ export async function chatMessages(project: string | null, chat: string | null):
   return messages.map((message) => ({ ...message, files: message.files ?? [] }));
 }
 
-/** One conversation in a project, or in the general chat. */
+/** One conversation in a project, in the general chat, or one lesson on an idea. */
 export interface ChatSummary {
   id: string;
   projectId: string | null;
+  /** The idea a lesson teaches; `null` for a chat. */
+  lesson?: string | null;
   /** The learner's first words in it. */
   title: string;
   createdAt: string;
@@ -128,9 +130,19 @@ export function newChat(project: string | null): Promise<ChatSummary> {
   return invoke("chat_new", { project });
 }
 
-/** One lesson's messages, oldest first. */
-export function lessonMessages(project: string, lesson: string): Promise<ChatMessage[]> {
-  return invoke("lesson_messages", { project, lesson });
+/** One lesson's messages, oldest first: `chat`, or the idea's lesson in use. */
+export function lessonMessages(project: string, lesson: string, chat: string | null): Promise<ChatMessage[]> {
+  return invoke("lesson_messages", { project, lesson, chat });
+}
+
+/** An idea's lessons, last written in first. */
+export function lessonList(project: string, lesson: string): Promise<ChatSummary[]> {
+  return invoke("lesson_list", { project, lesson });
+}
+
+/** Starts a fresh lesson on an idea, which is the one in use from now on. The old ones stay. */
+export function newLesson(project: string, lesson: string): Promise<ChatSummary> {
+  return invoke("lesson_new", { project, lesson });
 }
 
 /** An idea a lesson's idea builds on, with how well the learner holds it. */
@@ -140,15 +152,16 @@ export interface Prerequisite {
 }
 
 /**
- * Saves the learner's answer and lets the agent teach on. Without `text`, the agent starts the
- * lesson, or answers the learner's last message again if it got no answer. `buildsOn` are the
- * ideas this one builds on; the agent also gets the learner's answers in their lessons.
- * `onProgress` gets each piece of the answer and each step as they arrive; resolves to the saved
- * answer.
+ * Saves the learner's answer in `chat`, or the idea's lesson in use, and lets the agent teach on.
+ * Without `text`, the agent starts the lesson, or answers the learner's last message again if it
+ * got no answer. `buildsOn` are the ideas this one builds on; the agent also gets the learner's
+ * answers in their lessons. `onProgress` gets each piece of the answer and each step as they
+ * arrive; resolves to the saved answer.
  */
 export function sendLesson(
   project: string,
   lesson: string,
+  chat: string | null,
   buildsOn: Prerequisite[],
   text: string | null,
   agent: AgentId,
@@ -158,6 +171,7 @@ export function sendLesson(
   return invoke("lesson_send", {
     project,
     lesson,
+    chat,
     buildsOn,
     text,
     agent,

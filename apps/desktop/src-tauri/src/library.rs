@@ -268,22 +268,23 @@ impl Library {
             let (more_chats, more_messages) = self.local_chats(Some(project)).await?;
             chats.extend(more_chats);
             messages.extend(more_messages);
-            lessons.extend(
-                self.local_list(&crate::lesson::all_messages_path(project))
-                    .await?,
-            );
+            let (more_lessons, more_messages) = self.local_lessons(project).await?;
+            lessons.extend(more_lessons);
+            messages.extend(more_messages);
         }
         // An older server would skip the chats and graphs without a word, or file the lessons in
-        // the chats, and they'd be lost here.
+        // the chats or all in one, and they'd be lost here.
         if !chats.is_empty() {
             self.remote(&server, Method::GET, "/chats", None).await?;
         }
         if let Some(lesson) = lessons.first() {
-            let project = lesson["projectId"].as_str().unwrap_or_default();
-            let path = crate::lesson::all_messages_path(project);
+            let path = crate::lesson::lessons_path(
+                lesson["projectId"].as_str().unwrap_or_default(),
+                lesson["lesson"].as_str().unwrap_or_default(),
+            );
             self.remote(&server, Method::GET, &path, None).await?;
         }
-        messages.extend(lessons);
+        chats.extend(lessons);
         let graphs: Vec<Value> = self
             .local_list("/graphs")
             .await?
@@ -379,6 +380,25 @@ impl Library {
             messages.extend(self.local_list(&path).await?);
         }
         Ok((chats, messages))
+    }
+
+    /// Every lesson in a project on this computer, and their messages.
+    async fn local_lessons(&self, project: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+        let messages = self
+            .local_list(&crate::lesson::all_messages_path(project))
+            .await?;
+        let mut ideas: Vec<&str> = messages
+            .iter()
+            .filter_map(|message| message["lesson"].as_str())
+            .collect();
+        ideas.sort_unstable();
+        ideas.dedup();
+        let mut lessons = Vec::new();
+        for idea in ideas {
+            let path = crate::lesson::lessons_path(project, idea);
+            lessons.extend(self.local_list(&path).await?);
+        }
+        Ok((lessons, messages))
     }
 
     async fn local_projects(&self) -> Result<Vec<Value>, String> {
@@ -553,7 +573,8 @@ mod tests {
         })
     }
 
-    /// Two chats in the project, the general chat, a lesson and an idea graph, all on this computer.
+    /// Two chats in the project, the general chat, two lessons on an idea and an idea graph, all on
+    /// this computer.
     async fn fill(library: &Library) {
         for (project, text) in [
             (Value::Null, "Hi"),
@@ -576,17 +597,26 @@ mod tests {
                     .unwrap();
             }
         }
-        library
-            .request(
-                "POST",
-                "/lessons/messages",
-                Some(
-                    &json!({ "projectId": "ml", "lesson": "Gradient", "author": "you",
-                              "text": "Why minus?" }),
-                ),
-            )
-            .await
-            .unwrap();
+        for text in ["An earlier lesson", "Why minus?"] {
+            library
+                .request(
+                    "POST",
+                    "/lessons/messages",
+                    Some(
+                        &json!({ "projectId": "ml", "lesson": "Gradient", "author": "you",
+                                  "text": text }),
+                    ),
+                )
+                .await
+                .unwrap();
+            if text == "An earlier lesson" {
+                let fresh = json!({ "projectId": "ml", "lesson": "Gradient" });
+                library
+                    .request("POST", "/lessons", Some(&fresh))
+                    .await
+                    .unwrap();
+            }
+        }
         let source = json!({ "title": "Lecture 1", "kind": "slides", "origin": "Lecture 1.pptx",
                              "text": "Gradients." });
         let source = library
@@ -662,6 +692,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(lesson[0]["text"], "Why minus?", "the lesson moved too");
+        let lessons = library
+            .request("GET", "/lessons?project=ml&lesson=Gradient", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            lessons[1]["title"], "An earlier lesson",
+            "earlier lessons moved too"
+        );
         let graphs = library.request("GET", "/graphs", None).await.unwrap();
         assert_eq!(graphs[0]["current"], "gd", "the idea graph moved too");
         assert_eq!(graphs[0]["ideas"][0]["state"], "solid");

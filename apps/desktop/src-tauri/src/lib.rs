@@ -106,16 +106,39 @@ async fn chat_send(
     .await
 }
 
-/// One lesson's messages, oldest first.
+/// One lesson's messages, oldest first: `chat`, or the idea's lesson in use.
 #[tauri::command]
 async fn lesson_messages(
     library: State<'_, Library>,
     project: String,
     lesson: String,
+    chat: Option<String>,
+) -> Result<Value, String> {
+    let path = lesson::messages_path(&project, &lesson, chat.as_deref());
+    library.request("GET", &path, None).await
+}
+
+/// An idea's earlier lessons, last written in first.
+#[tauri::command]
+async fn lesson_list(
+    library: State<'_, Library>,
+    project: String,
+    lesson: String,
 ) -> Result<Value, String> {
     library
-        .request("GET", &lesson::messages_path(&project, &lesson), None)
+        .request("GET", &lesson::lessons_path(&project, &lesson), None)
         .await
+}
+
+/// Starts a fresh lesson on an idea and returns it.
+#[tauri::command]
+async fn lesson_new(
+    library: State<'_, Library>,
+    project: String,
+    lesson: String,
+) -> Result<Value, String> {
+    let body = json!({ "projectId": project, "lesson": lesson });
+    library.request("POST", "/lessons", Some(&body)).await
 }
 
 /// Saves the learner's answer, or starts the lesson without one, lets the agent teach on, sends
@@ -128,6 +151,7 @@ async fn lesson_send(
     locks: State<'_, Locks>,
     project: String,
     lesson: String,
+    chat: Option<String>,
     builds_on: Vec<lesson::Prerequisite>,
     text: Option<String>,
     agent: Agent,
@@ -137,6 +161,7 @@ async fn lesson_send(
     let request = lesson::Request {
         project,
         lesson,
+        chat,
         builds_on,
         text,
         agent,
@@ -336,6 +361,8 @@ pub fn run() {
             chat_new,
             chat_send,
             lesson_messages,
+            lesson_list,
+            lesson_new,
             lesson_send,
             sources_add_files,
             sources_add_link,
