@@ -2,33 +2,32 @@ import { Chat } from "../components/Chat";
 import { ExamFacts } from "../components/ExamFacts";
 import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
+import { SourceView } from "../components/SourceView";
 import { useEffect } from "react";
-import { Icon, type IconName } from "../icons/Icon";
+import { Icon } from "../icons/Icon";
 import type { Project } from "../data/sample";
-import { pasteAttachment, type Source, type SourceKind } from "../lib/commands";
+import { pasteAttachment, type Source } from "../lib/commands";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
-import { addFiles, addPasted, removeSource, useSources } from "../lib/sources";
+import { SOURCE_ICON } from "../lib/sourceKinds";
+import { addFiles, addPasted, useSources } from "../lib/sources";
 import { useFileDrop } from "../lib/useFileDrop";
 import { usePanelWidth } from "../lib/usePanelWidth";
 import type { OpenLesson } from "../view";
 
-const SOURCE_ICON: Record<SourceKind, IconName> = {
-  pdf: "page",
-  slides: "slides",
-  document: "notes",
-  image: "image",
-  video: "transcript",
-  web: "chain",
-  notes: "notes",
-};
-
 interface ProjectViewProps {
   project: Project;
+  /** The source open in place of the graph, if any. */
+  source?: string;
+  /** Words to mark in that source. */
+  find?: string;
+  onOpenSource: (source: string, find?: string) => void;
+  /** Back to the graph; `gone` when the source was deleted, so history doesn't lead back to it. */
+  onCloseSource: (gone: boolean) => void;
   onOpenLesson: (lesson: OpenLesson) => void;
 }
 
-export function ProjectView({ project, onOpenLesson }: ProjectViewProps) {
-  const { sources, adding, problem } = useSources(project.id);
+export function ProjectView({ project, source, find, onOpenSource, onCloseSource, onOpenLesson }: ProjectViewProps) {
+  const { sources, byIdea, adding, problem } = useSources(project.id);
   const dragging = useFileDrop("sources", (paths) => void addFiles(project.id, paths));
   usePasteSources(project.id);
   const exam = project.exam;
@@ -57,31 +56,47 @@ export function ProjectView({ project, onOpenLesson }: ProjectViewProps) {
         </header>
 
         <div className="min-h-80 flex-1">
-          <IdeaGraph
-            project={project}
-            onOpenIdea={(idea) => onOpenLesson({ project: project.id, title: idea.label })}
-          />
+          {source ? (
+            <SourceView
+              key={`${source}/${find ?? ""}`}
+              project={project.id}
+              id={source}
+              find={find}
+              onDeleted={() => onCloseSource(true)}
+            />
+          ) : (
+            <IdeaGraph
+              project={project}
+              sources={sources}
+              byIdea={byIdea}
+              onOpenIdea={(idea) => onOpenLesson({ project: project.id, title: idea.label })}
+              onOpenSource={onOpenSource}
+            />
+          )}
         </div>
 
         {(sources.length > 0 || adding > 0 || problem) && (
           <section className="max-h-56 shrink-0 overflow-y-auto border-t border-line px-8 py-4">
             <h2 className="mb-2 text-xs text-faint">Sources</h2>
             <ul className="grid grid-cols-2 gap-x-6">
-              {sources.map((source) => (
-                <li key={source.id} className="group flex items-center gap-2.5 py-1.5 text-muted">
-                  <Icon name={SOURCE_ICON[source.kind]} className="size-4 shrink-0" color="var(--faint)" />
-                  <span className="truncate" title={sourceTip(source)}>
-                    {source.title}
-                  </span>
-                  <button
-                    onClick={() => void removeSource(project.id, source.id)}
-                    aria-label={`Remove ${source.title}`}
-                    className="ml-auto rounded px-1 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-text"
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
+              {sources.map((item) => {
+                const open = item.id === source;
+                return (
+                  <li key={item.id}>
+                    <button
+                      // Clicking the open source again goes back to the graph.
+                      onClick={() => (open ? onCloseSource(false) : onOpenSource(item.id))}
+                      title={sourceTip(item)}
+                      className={`-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                        open ? "bg-raised text-text" : "text-muted hover:bg-raised hover:text-text"
+                      }`}
+                    >
+                      <Icon name={SOURCE_ICON[item.kind]} className="size-4 shrink-0" color="var(--faint)" />
+                      <span className="truncate">{item.title}</span>
+                    </button>
+                  </li>
+                );
+              })}
               {adding > 0 && <li className="animate-pulse py-1.5 text-faint">Adding…</li>}
             </ul>
             {problem && <p className="mt-2 text-sm text-faint">{problem}</p>}

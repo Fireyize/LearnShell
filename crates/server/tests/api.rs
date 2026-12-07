@@ -1048,6 +1048,55 @@ async fn a_project_keeps_its_sources_in_order() {
 }
 
 #[tokio::test]
+async fn each_idea_lists_the_sources_that_mention_it() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let graph = json!({ "ideas": [
+        idea("chain", "Chain rule", &[]),
+        idea("lonely", "Eigenvalues", &[]),
+    ] });
+    call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+    let mut ids = Vec::new();
+    for (title, text) in [
+        ("Lecture 1", "The chain rule. Use the Chain Rule twice."),
+        ("Lecture 2", "Nothing here, only an overchain rule."),
+        (
+            "Lecture 3",
+            "Chain rule again, and more chain rules, and the chain rule.",
+        ),
+    ] {
+        let (_, source) = call(
+            &app,
+            "POST",
+            "/api/projects/ml/sources",
+            None,
+            Some(json!({ "title": title, "kind": "notes", "text": text })),
+        )
+        .await;
+        ids.push(source["id"].as_str().unwrap().to_owned());
+    }
+    let (status, found) = call(&app, "GET", "/api/projects/ml/sources/by-idea", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        found,
+        json!([{ "ideaId": "chain", "sources": [
+            { "sourceId": ids[2], "count": 3 },
+            { "sourceId": ids[0], "count": 2 },
+        ] }]),
+        "most mentions first, and an idea nothing mentions is left out"
+    );
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/projects/none/sources/by-idea",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_source_must_make_sense_and_may_be_long() {
     let (app, _dir) = server(None).await;
     two_projects(&app).await;

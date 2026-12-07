@@ -18,6 +18,8 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - While the agent answers in a chat, its last steps show under the answer: what it searches on the web, which page or file it reads, which source it writes.
 - The chat box grows upward as you write, up to almost half the window, and scrollbars are slim and dark everywhere.
 - A flame next to the token count lights up while the chat is cached: the agent's last answer read most of the chat from its cache, and the cache still lasts, so the next message costs far less.
+- Click a source to read all of it where the graph is; the mouse's back button returns to the graph. Deleting a source happens there and asks first.
+- Hover an idea to see what it builds on and which sources mention it; click one to open it with the idea marked. The server needs this version for it.
 
 ## [0.1.0] - 2026-12-06
 

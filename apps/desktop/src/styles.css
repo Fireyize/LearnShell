@@ -82,6 +82,12 @@ body.resizing {
   user-select: none;
 }
 
+/* Where a source mentions the idea it was opened from. */
+::highlight(find) {
+  background-color: color-mix(in oklab, var(--text) 22%, transparent);
+  color: var(--text);
+}
+
 kbd {
   @apply rounded border border-line px-1.5 font-mono text-[0.6875rem] text-faint;
 }

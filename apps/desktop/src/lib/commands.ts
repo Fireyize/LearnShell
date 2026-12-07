@@ -230,6 +230,31 @@ export function sourceList(project: string): Promise<Source[]> {
   return api("GET", `/projects/${encodeURIComponent(project)}/sources`);
 }
 
+/** One source with its whole text. */
+export interface SourceText {
+  id: string;
+  projectId: string;
+  title: string;
+  kind: SourceKind;
+  origin: string;
+  text: string;
+}
+
+export function sourceRead(project: string, id: string): Promise<SourceText> {
+  return api("GET", `/projects/${encodeURIComponent(project)}/sources/${encodeURIComponent(id)}`);
+}
+
+/** A source that mentions an idea, and how often. */
+export interface Mention {
+  sourceId: string;
+  count: number;
+}
+
+/** For each idea that a source mentions by name, those sources, most mentions first. */
+export function sourcesByIdea(project: string): Promise<{ ideaId: string; sources: Mention[] }[]> {
+  return api("GET", `/projects/${encodeURIComponent(project)}/sources/by-idea`);
+}
+
 export function deleteSource(project: string, id: string): Promise<void> {
   return api("DELETE", `/projects/${encodeURIComponent(project)}/sources/${encodeURIComponent(id)}`);
 }

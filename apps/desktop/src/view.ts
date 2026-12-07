@@ -3,7 +3,14 @@ export type View =
   | { kind: "plan" }
   | { kind: "chat" }
   | { kind: "settings" }
-  | { kind: "project"; id: string };
+  | {
+      kind: "project";
+      id: string;
+      /** A source open in place of the idea graph. */
+      source?: string;
+      /** Words to mark in that source, like the idea it was opened from. */
+      find?: string;
+    };
 
 /** A lesson the learner has open; it covers the whole window. */
 export interface OpenLesson {
@@ -12,7 +19,8 @@ export interface OpenLesson {
 }
 
 export function sameView(a: View, b: View): boolean {
-  return a.kind === b.kind && (a.kind !== "project" || (b.kind === "project" && a.id === b.id));
+  if (a.kind !== "project" || b.kind !== "project") return a.kind === b.kind;
+  return a.id === b.id && a.source === b.source && a.find === b.find;
 }
 
 /** Where the learner is: a screen, with a lesson open over it or not. */

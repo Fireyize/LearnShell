@@ -1,16 +1,27 @@
 // Each project's knowledge base, kept here so it shows at once when the project opens again.
 import { useEffect, useSyncExternalStore } from "react";
-import { addSourceFiles, addSourceLink, addSourceText, deleteSource, sourceList, type Source } from "./commands";
+import {
+  addSourceFiles,
+  addSourceLink,
+  addSourceText,
+  deleteSource,
+  sourceList,
+  sourcesByIdea,
+  type Mention,
+  type Source,
+} from "./commands";
 
 interface Shelf {
   sources: Source[];
+  /** For each idea, the sources that mention it, most mentions first. */
+  byIdea: Record<string, Mention[]>;
   /** How many additions are still on their way. */
   adding: number;
   /** What went wrong last, until the next change. */
   problem: string | null;
 }
 
-const EMPTY: Shelf = { sources: [], adding: 0, problem: null };
+const EMPTY: Shelf = { sources: [], byIdea: {}, adding: 0, problem: null };
 const shelves = new Map<string, Shelf>();
 const listeners = new Set<() => void>();
 
@@ -21,11 +32,17 @@ function change(project: string, update: Partial<Shelf>) {
 
 /** Reads a project's sources again, for example after its chat's agent changed them. */
 export async function reloadSources(project: string) {
-  try {
-    change(project, { sources: await sourceList(project) });
-  } catch (error) {
-    change(project, { problem: `Couldn't load the sources: ${String(error)}` });
+  // An older server has no by-idea route; the ideas then just show no sources.
+  const [sources, byIdea] = await Promise.allSettled([sourceList(project), sourcesByIdea(project)]);
+  if (sources.status === "rejected") {
+    change(project, { problem: `Couldn't load the sources: ${String(sources.reason)}` });
+    return;
   }
+  const mentions = byIdea.status === "fulfilled" ? byIdea.value : [];
+  change(project, {
+    sources: sources.value,
+    byIdea: Object.fromEntries(mentions.map((idea) => [idea.ideaId, idea.sources])),
+  });
 }
 
 async function adding(project: string, add: () => Promise<string | null>) {
@@ -57,15 +74,16 @@ export function addPasted(project: string, text: string) {
   });
 }
 
-export async function removeSource(project: string, id: string) {
-  const before = shelves.get(project)?.sources ?? [];
-  change(project, { sources: before.filter((source) => source.id !== id), problem: null });
+/** Deletes a source; resolves to what went wrong, or `null`. */
+export async function removeSource(project: string, id: string): Promise<string | null> {
+  let problem: string | null = null;
   try {
     await deleteSource(project, id);
   } catch (error) {
-    change(project, { problem: `Couldn't remove it: ${String(error)}` });
+    problem = `Couldn't delete it: ${String(error)}`;
   }
   await reloadSources(project);
+  return problem;
 }
 
 function subscribe(listener: () => void) {

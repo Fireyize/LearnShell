@@ -16,6 +16,11 @@ export function App() {
     (next: View) => setNav((history) => visit(history, { view: next, lesson: null })),
     [],
   );
+  /** Swaps the current screen without a history step, for a place that's gone, like a deleted source. */
+  const replace = useCallback(
+    (next: View) => setNav((history) => ({ ...history, current: { view: next, lesson: null } })),
+    [],
+  );
   const openLesson = useCallback(
     (next: OpenLesson) => setNav((history) => visit(history, { view: history.current.view, lesson: next })),
     [],
@@ -79,6 +84,10 @@ export function App() {
           <ProjectView
             key={project.id}
             project={project}
+            source={view.kind === "project" ? view.source : undefined}
+            find={view.kind === "project" ? view.find : undefined}
+            onOpenSource={(source, find) => navigate({ kind: "project", id: project.id, source, find })}
+            onCloseSource={(gone) => (gone ? replace : navigate)({ kind: "project", id: project.id })}
             onOpenLesson={openLesson}
           />
         )}
