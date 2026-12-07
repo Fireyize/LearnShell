@@ -25,8 +25,12 @@ fn handy() -> Option<PathBuf> {
     })
 }
 
-/// The checked model file, downloaded into `folder` first if no good copy exists.
-pub async fn find_or_download(folder: &Path) -> Result<PathBuf, String> {
+/// The checked model file, downloaded into `folder` first if no good copy exists. `downloading`
+/// is called just before a download starts.
+pub async fn find_or_download(
+    folder: &Path,
+    downloading: impl FnOnce(),
+) -> Result<PathBuf, String> {
     let ours = folder.join(FILE);
     for path in handy().into_iter().chain([ours.clone()]) {
         let hash = File::open(&path)
@@ -36,6 +40,7 @@ pub async fn find_or_download(folder: &Path) -> Result<PathBuf, String> {
             return Ok(path);
         }
     }
+    downloading();
     download(folder, &ours)
         .await
         .map_err(|error| format!("Couldn't download the speech model: {error}"))?;

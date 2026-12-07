@@ -172,7 +172,8 @@ mod tests {
     fn writes_down_a_recording() {
         let folder = std::env::temp_dir().join("learnshell-speech-model");
         let model =
-            tauri::async_runtime::block_on(super::super::model::find_or_download(&folder)).unwrap();
+            tauri::async_runtime::block_on(super::super::model::find_or_download(&folder, || {}))
+                .unwrap();
         let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fellow-americans.wav");
         let samples: Vec<f32> = hound::WavReader::open(clip)
             .unwrap()

@@ -24,6 +24,10 @@ use serde::Serialize;
 pub enum Heard {
     /// The text of the next piece of speech.
     Text { text: String },
+    /// The model isn't on this computer yet and is being downloaded.
+    Downloading,
+    /// The download finished.
+    Downloaded,
     /// Why the dictation stopped early. The text so far stays.
     Problem { message: String },
     /// The last piece is written; a new dictation can start.
@@ -89,7 +93,7 @@ fn write_down(
     models: &Path,
     on_heard: &impl Fn(Heard),
 ) -> Result<(), String> {
-    let model = checked_model(checked, models)?;
+    let model = checked_model(checked, models, on_heard)?;
     let mut engine = engine::Engine::start(&model)?;
     for piece in pieces {
         let text = engine.transcribe(&piece)?;
@@ -100,11 +104,22 @@ fn write_down(
     Ok(())
 }
 
-fn checked_model(checked: &Mutex<Option<PathBuf>>, models: &Path) -> Result<PathBuf, String> {
+fn checked_model(
+    checked: &Mutex<Option<PathBuf>>,
+    models: &Path,
+    on_heard: &impl Fn(Heard),
+) -> Result<PathBuf, String> {
     if let Some(path) = checked.lock().expect("model lock").clone() {
         return Ok(path);
     }
-    let path = tauri::async_runtime::block_on(model::find_or_download(models))?;
+    let mut downloaded = false;
+    let path = tauri::async_runtime::block_on(model::find_or_download(models, || {
+        downloaded = true;
+        on_heard(Heard::Downloading);
+    }))?;
+    if downloaded {
+        on_heard(Heard::Downloaded);
+    }
     *checked.lock().expect("model lock") = Some(path.clone());
     Ok(path)
 }

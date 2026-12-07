@@ -10,11 +10,15 @@ interface State {
   recording: boolean;
   /** From the start until the last piece is written down, which can be after recording stops. */
   running: boolean;
+  /** The speech model is being downloaded, the first time dictation runs. */
+  downloading: boolean;
   /** Why the last dictation stopped early. */
   problem: string | null;
 }
 
-let state: State = { box: null, recording: false, running: false, problem: null };
+const DOWNLOADING = "Downloading the speech model (730 MB, once)…";
+
+let state: State = { box: null, recording: false, running: false, downloading: false, problem: null };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
@@ -30,8 +34,10 @@ function subscribe(listener: () => void) {
 function onHeard(heard: Heard) {
   if (heard.kind === "text") {
     if (state.box?.isConnected) insert(state.box, heard.text);
-  } else if (heard.kind === "problem") set({ recording: false, problem: heard.message });
-  else set({ recording: false, running: false });
+  } else if (heard.kind === "downloading") set({ downloading: true });
+  else if (heard.kind === "downloaded") set({ downloading: false });
+  else if (heard.kind === "problem") set({ recording: false, downloading: false, problem: heard.message });
+  else set({ recording: false, running: false, downloading: false });
 }
 
 /** Starts dictating into `box`, or stops the dictation that's recording. */
@@ -66,7 +72,8 @@ export interface Dictating {
   recording: boolean;
   /** Another dictation is running, or the last one is still being written down. */
   busy: boolean;
-  problem: string | null;
+  /** The quiet line above the box: why the last dictation stopped early, or that the model downloads. */
+  line: string | null;
   toggle: () => void;
 }
 
@@ -86,7 +93,7 @@ export function useDictation(box: RefObject<HTMLTextAreaElement | null>): Dictat
   return {
     recording: mine && current.recording,
     busy: current.running && !(mine && current.recording),
-    problem: mine ? current.problem : null,
+    line: mine ? (current.problem ?? (current.downloading ? DOWNLOADING : null)) : null,
     toggle: toggleBox,
   };
 }

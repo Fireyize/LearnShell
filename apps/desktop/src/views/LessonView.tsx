@@ -206,7 +206,7 @@ export function LessonView({ lesson }: LessonViewProps) {
 
       <div className="mx-auto w-full max-w-2xl px-8 pb-6">
         <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
-          {dictation.problem && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.problem}</p>}
+          {dictation.line && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.line}</p>}
           <textarea
             ref={input}
             value={draft}

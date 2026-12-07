@@ -142,7 +142,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               {problem}
             </p>
           ))}
-          {dictation.problem && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.problem}</p>}
+          {dictation.line && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.line}</p>}
           <textarea
             ref={box}
             value={draft}

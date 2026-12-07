@@ -346,7 +346,12 @@ export async function pairingCode(): Promise<string> {
 }
 
 /** What a dictation reports, in order, ending with `done`. */
-export type Heard = { kind: "text"; text: string } | { kind: "problem"; message: string } | { kind: "done" };
+export type Heard =
+  | { kind: "text"; text: string }
+  | { kind: "downloading" }
+  | { kind: "downloaded" }
+  | { kind: "problem"; message: string }
+  | { kind: "done" };
 
 /** Starts dictating; each piece of speech arrives through `onHeard` as text. */
 export function dictationStart(onHeard: (heard: Heard) => void): Promise<void> {
