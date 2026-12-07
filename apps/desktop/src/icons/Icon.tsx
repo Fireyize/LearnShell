@@ -59,6 +59,7 @@ const ICONS = {
   history: { lucide: L.History, phosphor: P.ClockCounterClockwiseIcon, emoji: "hourglass-not-done" },
   compose: { lucide: L.SquarePen, phosphor: P.NotePencilIcon, emoji: "memo" },
   cache: { lucide: L.Flame, phosphor: P.FireIcon, emoji: "fire" },
+  mic: { lucide: L.Mic, phosphor: P.MicrophoneIcon, emoji: "studio-microphone" },
 } satisfies Record<string, Entry>;
 
 export type IconName = keyof typeof ICONS;

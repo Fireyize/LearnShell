@@ -2,5 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    learnshell_desktop_lib::run();
+    if !learnshell_desktop_lib::serve_engine() {
+        learnshell_desktop_lib::run();
+    }
 }

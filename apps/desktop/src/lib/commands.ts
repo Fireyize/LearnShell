@@ -344,3 +344,18 @@ export function moveToServer(): Promise<number> {
 export async function pairingCode(): Promise<string> {
   return (await api<{ code: string }>("GET", "/pairing-code")).code;
 }
+
+/** What a dictation reports, in order, ending with `done`. */
+export type Heard = { kind: "text"; text: string } | { kind: "problem"; message: string } | { kind: "done" };
+
+/** Starts dictating; each piece of speech arrives through `onHeard` as text. */
+export function dictationStart(onHeard: (heard: Heard) => void): Promise<void> {
+  const channel = new Channel<Heard>();
+  channel.onmessage = onHeard;
+  return invoke("dictation_start", { onHeard: channel });
+}
+
+/** Stops dictating; the speech not written down yet still arrives. */
+export function dictationStop(): Promise<void> {
+  return invoke("dictation_stop");
+}

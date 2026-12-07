@@ -10,6 +10,7 @@ import type { Project } from "../data/sample";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useLesson } from "../lib/chats";
 import { lessonList, type Prerequisite } from "../lib/commands";
+import { useDictation } from "../lib/dictation";
 import { answerText, DONT_KNOW, splitLesson, type Question } from "../lib/question";
 import type { OpenLesson } from "../view";
 
@@ -37,8 +38,8 @@ export function LessonView({ lesson }: LessonViewProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [pick, setPick] = useState<string | null>(null);
-  const listening = useHeldKey("Alt");
   const input = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(input);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const busy = reply !== null;
@@ -60,7 +61,9 @@ export function LessonView({ lesson }: LessonViewProps) {
     }
   }, [messages, reply, error, choice, send]);
 
-  // Ctrl+N starts a new lesson and Ctrl+H shows the earlier ones; the lesson fills the window.
+  // Ctrl+N starts a new lesson, Ctrl+H shows the earlier ones and Ctrl+M dictates into the answer;
+  // the lesson fills the window.
+  const dictate = dictation.toggle;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) =>
       chatHotkey(
@@ -68,10 +71,11 @@ export function LessonView({ lesson }: LessonViewProps) {
         busy,
         () => void start(),
         () => setHistoryOpen((value) => !value),
+        dictate,
       );
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, start]);
+  }, [busy, start, dictate]);
 
   // Another lesson opens at its newest message.
   useEffect(() => {
@@ -188,6 +192,7 @@ export function LessonView({ lesson }: LessonViewProps) {
 
       <div className="mx-auto w-full max-w-2xl px-8 pb-6">
         <div className="rounded-2xl border border-line bg-raised transition-colors focus-within:border-line-strong">
+          {dictation.problem && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.problem}</p>}
           <textarea
             ref={input}
             value={draft}
@@ -213,6 +218,7 @@ export function LessonView({ lesson }: LessonViewProps) {
             setHistoryOpen={setHistoryOpen}
             onOpen={openEarlier}
             onStart={() => void start()}
+            dictation={dictation}
           />
         </div>
         <div className="mt-2 flex justify-end gap-4 text-xs text-faint">
@@ -221,13 +227,9 @@ export function LessonView({ lesson }: LessonViewProps) {
               <kbd>1</kbd>–<kbd>{answers.length}</kbd> to pick
             </span>
           )}
-          {listening ? (
-            <span className="text-text">● Listening…</span>
-          ) : (
-            <span>
-              Hold <kbd>Alt</kbd> to dictate
-            </span>
-          )}
+          <span>
+            <kbd>Ctrl+M</kbd> to dictate
+          </span>
           <span>
             <kbd>Enter</kbd> to send
           </span>
@@ -313,27 +315,4 @@ function prerequisites(project: Project | undefined, title: string): Prerequisit
     const prerequisite = after === idea.id ? project.ideas.find((candidate) => candidate.id === before) : undefined;
     return prerequisite ? [{ title: prerequisite.label, state: prerequisite.state }] : [];
   });
-}
-
-/** True while `key` is held down. */
-function useHeldKey(key: string): boolean {
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      if (event.key === key) {
-        event.preventDefault();
-        setHeld(true);
-      }
-    };
-    const up = (event: KeyboardEvent) => {
-      if (event.key === key) setHeld(false);
-    };
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    return () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-    };
-  }, [key]);
-  return held;
 }

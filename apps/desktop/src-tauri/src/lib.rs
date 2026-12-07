@@ -1,6 +1,7 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
 mod chat;
+mod dictation;
 mod graph;
 mod knowledge;
 mod lesson;
@@ -13,6 +14,7 @@ use std::{
 };
 
 use chat::{Folders, Sent};
+use dictation::{Dictation, Heard};
 use knowledge::Locks;
 use learnshell_agents::{Agent, AgentStatus, Model, Progress, usage::Week};
 use library::{Library, Status};
@@ -308,6 +310,24 @@ async fn paste_attachment(
     Ok(path)
 }
 
+/// Starts dictating; each piece of speech arrives through `on_heard` as text.
+#[tauri::command]
+async fn dictation_start(
+    dictation: State<'_, Dictation>,
+    on_heard: Channel<Heard>,
+) -> Result<(), String> {
+    dictation.start(move |heard| {
+        let _ = on_heard.send(heard);
+    })
+}
+
+/// Stops dictating; the speech not written down yet still arrives.
+#[tauri::command]
+async fn dictation_stop(dictation: State<'_, Dictation>) -> Result<(), String> {
+    dictation.stop();
+    Ok(())
+}
+
 /// Sends a request to the LearnShell API, on this computer or on the connected server.
 #[tauri::command]
 async fn api(
@@ -366,6 +386,20 @@ async fn install_update(app: AppHandle, pending: State<'_, Pending>) -> Result<(
     update::install(&app, &pending).await
 }
 
+/// Runs this copy of the app as the speech engine when it was started as one, and says whether it
+/// was.
+#[must_use]
+pub fn serve_engine() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_none_or(|arg| arg != dictation::engine::ARG) {
+        return false;
+    }
+    if let Some(model) = args.next() {
+        dictation::engine::serve(Path::new(&model));
+    }
+    true
+}
+
 /// Starts the desktop app.
 ///
 /// # Panics
@@ -383,6 +417,7 @@ pub fn run() {
             // Pasted files that were never sent are gone with the last session.
             let pasted = app_dir.join("pasted");
             let _ = std::fs::remove_dir_all(&pasted);
+            app.manage(Dictation::new(app_dir.join("models")));
             app.manage(Folders {
                 chats: app_dir.join("agents"),
                 pasted,
@@ -408,6 +443,8 @@ pub fn run() {
             check_attachments,
             chat_images,
             paste_attachment,
+            dictation_start,
+            dictation_stop,
             api,
             seed_local,
             server_status,

@@ -12,6 +12,7 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../lib/commands";
+import { useDictation } from "../lib/dictation";
 import { useFileDrop } from "../lib/useFileDrop";
 import { ChatBar, chatHotkey } from "./ChatBar";
 import { ImageView } from "./ImageView";
@@ -36,18 +37,22 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   /** Why files the learner just added can't be attached. */
   const [problems, setProblems] = useState<string[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(box);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const busy = reply !== null;
 
   const list = useCallback(() => chatList(project), [project]);
-  // Ctrl+N starts a new chat and Ctrl+H shows the earlier ones, while working in this chat.
+  // Ctrl+N starts a new chat, Ctrl+H shows the earlier ones and Ctrl+M dictates, while working in
+  // this chat.
   const onChatKey = (event: React.KeyboardEvent) =>
     chatHotkey(
       event,
       busy,
       () => void start(),
       () => setHistoryOpen((value) => !value),
+      dictation.toggle,
     );
 
   const attach = async (paths: string[]) => {
@@ -137,7 +142,9 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               {problem}
             </p>
           ))}
+          {dictation.problem && <p className="animate-rise px-4 pt-2.5 text-xs text-muted">{dictation.problem}</p>}
           <textarea
+            ref={box}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onPaste={(event) => {
@@ -171,6 +178,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
             setHistoryOpen={setHistoryOpen}
             onOpen={open}
             onStart={() => void start()}
+            dictation={dictation}
           >
             {!compact && (
               <span className="mr-3">

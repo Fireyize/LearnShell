@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../icons/Icon";
 import { setAgentChoice, type AgentChoice, type AgentOption } from "../lib/agentChoice";
 import { AGENT_NAMES, type AgentId, type ChatMessage, type ChatSummary } from "../lib/commands";
+import type { Dictating } from "../lib/dictation";
 import { useChatCache, useWeek, type ChatCache } from "../lib/usage";
 
 /** What the bar talks about: a chat, or a lesson on an idea. */
@@ -21,13 +22,14 @@ interface ChatBarProps {
   setHistoryOpen: (open: boolean) => void;
   onOpen: (id: string) => void;
   onStart: () => void;
+  dictation: Dictating;
   /** Hints shown before the usage. */
   children?: ReactNode;
 }
 
 /**
  * The line under a chat box: the agent and model, how big the chat has grown and how much of the
- * week is used, the earlier chats, and a new chat.
+ * week is used, the earlier chats, a new chat, and dictation.
  */
 export function ChatBar({
   talk,
@@ -41,6 +43,7 @@ export function ChatBar({
   setHistoryOpen,
   onOpen,
   onStart,
+  dictation,
   children,
 }: ChatBarProps) {
   return (
@@ -70,21 +73,43 @@ export function ChatBar({
         >
           <Icon name="compose" className="size-4" />
         </button>
+        <button
+          onClick={dictation.toggle}
+          disabled={dictation.busy}
+          title={dictation.recording ? "Stop dictating (Ctrl+M)" : "Dictate (Ctrl+M)"}
+          aria-label={dictation.recording ? "Stop dictating" : "Dictate"}
+          aria-pressed={dictation.recording}
+          className={`rounded p-1 transition-colors hover:text-text disabled:opacity-40 disabled:hover:text-faint ${
+            dictation.recording ? "bg-hover" : ""
+          }`}
+        >
+          <Icon name="mic" className="size-4" color={dictation.recording ? RECORDING : undefined} />
+        </button>
       </div>
     </div>
   );
 }
 
-/** Ctrl+N starts a new chat and Ctrl+H shows the earlier ones. True when the key was one of them. */
+/** The mic's colour while it records. */
+const RECORDING = "#ef4444";
+
+/**
+ * Ctrl+N starts a new chat, Ctrl+H shows the earlier ones, and Ctrl+M starts or stops dictating,
+ * also while the agent answers. True when the key was one of them.
+ */
 export function chatHotkey(
   event: KeyboardEvent | React.KeyboardEvent,
   busy: boolean,
   start: () => void,
   toggleHistory: () => void,
+  dictate: () => void,
 ): boolean {
-  if (!(event.ctrlKey || event.metaKey) || busy) return false;
+  if (!(event.ctrlKey || event.metaKey)) return false;
   const key = event.key.toLowerCase();
-  if (key === "n") start();
+  if (key === "m") {
+    if (!event.repeat) dictate();
+  } else if (busy) return false;
+  else if (key === "n") start();
   else if (key === "h") toggleHistory();
   else return false;
   event.preventDefault();

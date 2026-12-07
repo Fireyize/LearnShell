@@ -1,0 +1,4 @@
+# Builds transcribe.cpp's speech engine for any x86-64 CPU with AVX2 instead of tuning it to the
+# build machine, so an installer built on a newer CPU still runs on older ones.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"

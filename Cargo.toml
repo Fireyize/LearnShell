@@ -24,3 +24,7 @@ pedantic = { level = "warn", priority = -1 }
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The speech model's checksum covers about 700 MB, which takes a minute unoptimized.
+[profile.dev.package.sha2]
+opt-level = 3
