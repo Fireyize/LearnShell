@@ -43,6 +43,7 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - `THIRD_PARTY_NOTICES.md` credits Mermaid, which draws the diagrams, and the libraries it brings along.
 - The idea graph's lines are calmer and clearer: thin curves with a small arrow pointing at the idea that builds on it. A line never runs behind another idea or its label, and lines meeting one idea sit side by side instead of overlapping. Hovering an idea lights up its lines and the ideas they connect, and dims the rest.
 - Press Escape to leave an open source and go back to the graph.
+- The agents learn rules from you. Tell one what you didn't like, or ask it to remember something, and it proposes a short rule under its answer; Save or Ctrl+S keeps it, Dismiss or Ctrl+D drops it, and nothing is kept without your yes. A rule holds for every agent or for one: the general chat, the project chats or the teacher. Settings lists the rules by agent, where you can change, delete or add them by hand. They move along with "Move to server"; the server needs this version for them, and until then the agents answer without them and say so.
 
 ## [0.1.0] - 2026-12-06
 

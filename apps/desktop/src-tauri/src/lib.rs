@@ -7,6 +7,7 @@ mod knowledge;
 mod lesson;
 mod library;
 mod map;
+mod rules;
 mod update;
 mod visual;
 

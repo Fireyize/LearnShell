@@ -66,6 +66,9 @@ pub(super) struct MessageInput {
     /// How many tokens the agent's turn took, when it said.
     #[serde(default)]
     tokens: Option<i64>,
+    /// What the learner did with the rule the agent proposed in it: `saved` or `dismissed`.
+    #[serde(default)]
+    rule_state: Option<String>,
 }
 
 impl MessageInput {
@@ -87,6 +90,13 @@ impl MessageInput {
             .transpose()?;
         if lesson.is_some() && project_id.is_none() {
             return Err(ApiError::invalid("a lesson belongs to a project"));
+        }
+        if self
+            .rule_state
+            .as_deref()
+            .is_some_and(|state| !matches!(state, "saved" | "dismissed"))
+        {
+            return Err(ApiError::invalid("ruleState must be saved or dismissed"));
         }
         if self.tokens.is_some_and(|tokens| tokens < 0) {
             return Err(ApiError::invalid("tokens can't be negative"));
@@ -123,6 +133,7 @@ impl MessageInput {
             model: optional("model", &self.model, NAME_MAX)?,
             files,
             tokens: self.tokens,
+            rule_state: self.rule_state,
         })
     }
 }
@@ -149,7 +160,8 @@ pub(super) struct Chat {
 /// The columns every query returns, as a literal so it can go into each query with `concat!`.
 macro_rules! columns {
     () => {
-        "id, project_id, chat_id, lesson, author, text, agent, model, files, tokens, created_at"
+        "id, project_id, chat_id, lesson, author, text, agent, model, files, tokens, rule_state,
+         created_at"
     };
 }
 
@@ -439,9 +451,10 @@ async fn insert(
     });
     let message: Message = sqlx::query_as(concat!(
         "INSERT INTO messages
-             (id, project_id, chat_id, lesson, author, text, agent, model, files, tokens, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                 COALESCE(?11, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
+             (id, project_id, chat_id, lesson, author, text, agent, model, files, tokens,
+              rule_state, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+                 COALESCE(?12, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))
          RETURNING ",
         columns!()
     ))
@@ -455,6 +468,7 @@ async fn insert(
     .bind(input.model)
     .bind(sqlx::types::Json(input.files))
     .bind(input.tokens)
+    .bind(input.rule_state)
     .bind(created_at)
     .fetch_one(&mut *db)
     .await

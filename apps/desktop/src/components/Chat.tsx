@@ -12,10 +12,12 @@ import {
   type ChatMessage,
 } from "../lib/commands";
 import { useDictation } from "../lib/dictation";
+import { splitRule, type Scope } from "../lib/rules";
 import { useFileDrop } from "../lib/useFileDrop";
 import { AgentMarkdown, VisualAccent } from "./AgentMarkdown";
 import { ChatBar, chatHotkey } from "./ChatBar";
 import { ImageView } from "./ImageView";
+import { RuleCard, ruleHotkey } from "./RuleCard";
 
 interface ChatProps {
   /** The project whose chat this is; `null` for the general chat. */
@@ -43,10 +45,11 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const busy = reply !== null;
+  const place: Scope = project ? "project" : "general";
 
   const list = useCallback(() => chatList(project), [project]);
-  // Ctrl+N starts a new chat, Ctrl+H shows the earlier ones and Ctrl+M dictates, while working in
-  // this chat.
+  // Ctrl+N starts a new chat, Ctrl+H shows the earlier ones, Ctrl+M dictates, and Ctrl+S or Ctrl+D
+  // saves or dismisses a proposed rule, while working in this chat.
   const onChatKey = (event: React.KeyboardEvent) =>
     chatHotkey(
       event,
@@ -54,7 +57,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
       () => void start(),
       () => setHistoryOpen((value) => !value),
       dictation.toggle,
-    );
+    ) || ruleHotkey(event, messages, place);
 
   const attach = async (paths: string[]) => {
     try {
@@ -119,10 +122,10 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
                   )}
                 </div>
               ) : (
-                <Answer key={index} text={message.text} />
+                <AgentMessage key={index} message={message} place={place} last={index === messages.length - 1} />
               ),
             )}
-            {reply && <Answer text={reply} streaming />}
+            {reply && <Answer text={splitRule(reply).text} streaming />}
             {reply !== null && <Steps steps={steps} />}
             {error && <p className="animate-rise text-muted">{error}</p>}
           </div>
@@ -288,6 +291,17 @@ function FileTile({ file, onRemove }: { file: Shown; onRemove?: () => void }) {
       <span className="truncate">{file.name}</span>
       {remove}
     </span>
+  );
+}
+
+/** An agent's answer, and the rule it proposes, if any. */
+function AgentMessage({ message, place, last }: { message: ChatMessage; place: Scope; last: boolean }) {
+  const { text, rule } = splitRule(message.text);
+  return (
+    <>
+      {text && <Answer text={text} />}
+      {rule && <RuleCard message={message} rule={rule} place={place} active={last} />}
+    </>
   );
 }
 

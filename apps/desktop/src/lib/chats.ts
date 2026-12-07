@@ -92,6 +92,17 @@ function pending(project: string | null, text: string, files: Attachment[]): Cha
   };
 }
 
+/** Changes a loaded message wherever it's shown. */
+export function updateMessage(id: string, fields: Partial<ChatMessage>) {
+  for (const [key, state] of talks) {
+    if (state.messages?.some((message) => message.id === id)) {
+      change(key, {
+        messages: state.messages.map((message) => (message.id === id ? { ...message, ...fields } : message)),
+      });
+    }
+  }
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

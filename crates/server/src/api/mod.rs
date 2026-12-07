@@ -7,6 +7,7 @@ mod import;
 mod maps;
 mod messages;
 mod projects;
+mod rules;
 mod sources;
 
 use axum::Router;
@@ -23,6 +24,7 @@ pub fn router() -> Router<SqlitePool> {
         .merge(maps::router())
         .merge(sources::router())
         .merge(messages::router())
+        .merge(rules::router())
         .merge(import::router())
         .merge(device::router())
 }

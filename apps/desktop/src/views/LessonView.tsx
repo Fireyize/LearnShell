@@ -3,13 +3,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AgentMarkdown, VisualAccent } from "../components/AgentMarkdown";
 import { ChatBar, chatHotkey } from "../components/ChatBar";
 import { LessonMap, useMapToggle } from "../components/LessonMap";
+import { RuleCard, ruleHotkey } from "../components/RuleCard";
 import { useLibrary } from "../data/library";
 import type { Project } from "../data/sample";
 import { useAgentChoice } from "../lib/agentChoice";
 import { useLesson } from "../lib/chats";
-import { lessonList, type Prerequisite } from "../lib/commands";
+import { lessonList, type ChatMessage, type Prerequisite } from "../lib/commands";
 import { useDictation } from "../lib/dictation";
 import { answerText, DONT_KNOW, splitLesson, type Question } from "../lib/question";
+import { splitRule } from "../lib/rules";
 import type { OpenLesson } from "../view";
 
 interface LessonViewProps {
@@ -47,7 +49,7 @@ export function LessonView({ lesson }: LessonViewProps) {
   const last = messages?.at(-1);
   // The question waiting for the learner's answer, if there is one.
   const open = useMemo(
-    () => (!busy && last?.author === "agent" ? splitLesson(last.text).question : null),
+    () => (!busy && last?.author === "agent" ? splitLesson(splitRule(last.text).text).question : null),
     [busy, last],
   );
   const answers = useMemo(() => (open?.kind === "choice" ? [...open.answers, DONT_KNOW] : []), [open]);
@@ -61,8 +63,8 @@ export function LessonView({ lesson }: LessonViewProps) {
     }
   }, [messages, reply, error, choice, send]);
 
-  // Ctrl+N starts a new lesson, Ctrl+H shows the earlier ones and Ctrl+M dictates into the answer;
-  // the lesson fills the window.
+  // Ctrl+N starts a new lesson, Ctrl+H shows the earlier ones, Ctrl+M dictates into the answer, and
+  // Ctrl+S or Ctrl+D saves or dismisses a proposed rule; the lesson fills the window.
   const dictate = dictation.toggle;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) =>
@@ -72,10 +74,10 @@ export function LessonView({ lesson }: LessonViewProps) {
         () => void start(),
         () => setHistoryOpen((value) => !value),
         dictate,
-      );
+      ) || ruleHotkey(event, messages, "lesson");
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, start, dictate]);
+  }, [busy, start, dictate, messages]);
 
   // Another lesson opens at its newest message.
   useEffect(() => {
@@ -175,6 +177,8 @@ export function LessonView({ lesson }: LessonViewProps) {
                 <Teaching
                   key={message.id}
                   text={message.text}
+                  message={message}
+                  last={message === last}
                   answers={message === last && open ? answers : null}
                   pick={pick}
                   onPick={(answer) => {
@@ -257,18 +261,24 @@ interface TeachingProps {
   text: string;
   /** The message is still arriving. */
   streaming?: boolean;
+  /** The saved message, once it's whole; the rule it proposes can then be saved. */
+  message?: ChatMessage;
+  /** Whether it's the newest message, whose rule the hotkeys act on. */
+  last?: boolean;
   /** The answers to pick from while the question waits for the learner; `null` otherwise. */
   answers: string[] | null;
   pick: string | null;
   onPick: (answer: string) => void;
 }
 
-/** One message from the teacher: the teaching, then its question. */
-function Teaching({ text, streaming = false, answers, pick, onPick }: TeachingProps) {
-  const { teaching, question } = splitLesson(text);
+/** One message from the teacher: the teaching, the rule it proposes, then its question. */
+function Teaching({ text, streaming = false, message, last = false, answers, pick, onPick }: TeachingProps) {
+  const { text: shown, rule } = splitRule(text);
+  const { teaching, question } = splitLesson(shown);
   return (
     <div className="flex animate-rise flex-col gap-5">
       {teaching && <Rich text={teaching} streaming={streaming} />}
+      {rule && message && <RuleCard message={message} rule={rule} place="lesson" active={last} />}
       {question && <QuestionCard question={question} answers={answers} pick={pick} onPick={onPick} />}
     </div>
   );
@@ -279,7 +289,7 @@ function QuestionCard({
   answers,
   pick,
   onPick,
-}: Omit<TeachingProps, "text" | "streaming"> & { question: Question }) {
+}: Pick<TeachingProps, "answers" | "pick" | "onPick"> & { question: Question }) {
   const shown = answers ?? (question.kind === "choice" ? question.answers : []);
   return (
     <div className={`rounded-xl border border-line p-4 ${answers ? "bg-raised" : ""}`}>

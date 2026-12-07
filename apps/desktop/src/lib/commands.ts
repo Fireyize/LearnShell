@@ -74,6 +74,10 @@ export interface ChatMessage {
   attached?: Attachment[];
   /** How many tokens the agent's turn held, when it said. */
   tokens?: number | null;
+  /** What the learner did with the rule an agent's message proposed. */
+  ruleState?: "saved" | "dismissed" | null;
+  /** Only while shown: why saving or dismissing its rule failed. */
+  ruleProblem?: string;
   createdAt: string;
 }
 

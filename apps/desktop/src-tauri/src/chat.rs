@@ -24,7 +24,7 @@ use crate::{
     graph,
     knowledge::{self, Locks},
     library::{self, Library},
-    map,
+    map, rules,
 };
 
 /// What the agents are told, in files the owner can edit. The app text comes after the chat's role.
@@ -122,14 +122,14 @@ pub async fn send(
             })),
         )
         .await?;
-    let instructions = instructions(library, message.project.as_deref()).await?;
+    let mut problems = Vec::new();
+    let instructions = instructions(library, message.project.as_deref(), &mut problems).await?;
     // A project chat's agent may change the knowledge base, so nothing else lays it out meanwhile.
     let lock = message.project.as_deref().map(|project| locks.of(project));
     let _guard = match &lock {
         Some(lock) => Some(lock.lock().await),
         None => None,
     };
-    let mut problems = Vec::new();
     let laid = match message.project.as_deref() {
         Some(project) => Laid::new(library, &folder, project, &mut problems).await,
         None => None,
@@ -459,8 +459,13 @@ pub fn chats_path(project: Option<&str>) -> String {
     }
 }
 
-/// The chat's role, how LearnShell works, today's date and the learner's projects.
-async fn instructions(library: &Library, project: Option<&str>) -> Result<String, String> {
+/// The chat's role, how LearnShell works, the learner's rules, today's date and the learner's
+/// projects.
+async fn instructions(
+    library: &Library,
+    project: Option<&str>,
+    problems: &mut Vec<String>,
+) -> Result<String, String> {
     let categories = library.request("GET", "/categories", None).await?;
     let projects = library.request("GET", "/projects", None).await?;
     let today = Local::now().date_naive();
@@ -470,6 +475,7 @@ async fn instructions(library: &Library, project: Option<&str>) -> Result<String
             text.push_str(GENERAL);
             text.push('\n');
             text.push_str(APP);
+            text.push_str(&rules::section(library, "general", problems).await);
             let _ = write!(text, "\n# Today\n\n{}\n", today.format("%A, %-d %B %Y"));
             text.push_str("\n# The learner's projects\n");
             for category in categories.as_array().into_iter().flatten() {
@@ -491,6 +497,7 @@ async fn instructions(library: &Library, project: Option<&str>) -> Result<String
             text.push_str(PROJECT);
             text.push('\n');
             text.push_str(APP);
+            text.push_str(&rules::section(library, "project", problems).await);
             let _ = write!(text, "\n# Today\n\n{}\n", today.format("%A, %-d %B %Y"));
             let _ = write!(text, "\n# This project\n\n{}\n", describe(project, today));
         }
@@ -605,10 +612,51 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Folders, Message, attach, attached_image, describe, files_note, given, messages_path,
-        prompt, safe_file_name, send,
+        Folders, Message, attach, attached_image, describe, files_note, given, instructions,
+        messages_path, prompt, safe_file_name, send,
     };
     use crate::library::Library;
+
+    #[tokio::test]
+    async fn each_chat_gets_its_own_rules_and_the_ones_for_every_agent() {
+        let app_dir = TempDir::new().unwrap();
+        let library = Library::open(app_dir.path()).await.unwrap();
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [{ "id": "ml", "categoryId": "c1", "name": "ML Engineering",
+                               "icon": "brain", "color": "#60a5fa", "goal": "", "exam": null }]
+            }))
+            .await
+            .unwrap();
+        for scope in ["all", "general", "project", "lesson"] {
+            let rule = json!({ "scope": scope, "text": format!("Rule for {scope}.") });
+            library
+                .request("POST", "/rules", Some(&rule))
+                .await
+                .unwrap();
+        }
+        for (project, own, others) in [
+            (None, "general", ["project", "lesson"]),
+            (Some("ml"), "project", ["general", "lesson"]),
+        ] {
+            let mut problems = Vec::new();
+            let text = instructions(&library, project, &mut problems)
+                .await
+                .unwrap();
+            assert!(text.contains("- Rule for all."), "{text}");
+            assert!(text.contains(&format!("- Rule for {own}.")), "{text}");
+            assert!(text.contains(&format!("<rule scope=\"{own}\">")), "{text}");
+            for other in others {
+                assert!(!text.contains(&format!("Rule for {other}.")), "{text}");
+            }
+            assert!(
+                text.find("Standing rules") < text.find("# Today"),
+                "the rules come right after the prompt"
+            );
+            assert_eq!(problems, Vec::<String>::new());
+        }
+    }
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
     /// `cargo test -p learnshell-desktop -- --ignored`.

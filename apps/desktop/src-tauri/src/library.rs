@@ -255,8 +255,9 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category, project, idea graph with its inner maps, source, chat and lesson on this computer to the connected
-    /// server, then removes them here. Returns how many projects moved.
+    /// Moves every category, project, idea graph with its inner maps, source, chat, lesson and rule
+    /// on this computer to the connected server, then removes them here. Returns how many projects
+    /// moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
         let categories = self.local(Method::GET, "/categories", None).await?;
@@ -331,9 +332,13 @@ impl Library {
             self.knows(&server, &crate::knowledge::sources_path(project))
                 .await?;
         }
+        let rules = self.local_list("/rules").await?;
+        if !rules.is_empty() {
+            self.remote(&server, Method::GET, "/rules", None).await?;
+        }
         let library = json!({
             "categories": categories, "projects": projects, "graphs": graphs, "maps": maps,
-            "sources": sources, "chats": chats, "messages": messages
+            "sources": sources, "chats": chats, "messages": messages, "rules": rules
         });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
@@ -343,8 +348,12 @@ impl Library {
             self.local(Method::DELETE, &format!("/projects/{}", id(project)?), None)
                 .await?;
         }
-        // The general chat has no project to take it along, so it goes on its own.
+        // The general chat and the rules have no project to take them along, so they go on their own.
         self.local(Method::DELETE, "/messages", None).await?;
+        for rule in &rules {
+            self.local(Method::DELETE, &format!("/rules/{}", id(rule)?), None)
+                .await?;
+        }
         for category in categories.as_array().into_iter().flatten() {
             self.local(
                 Method::DELETE,
@@ -582,7 +591,7 @@ mod tests {
     }
 
     /// Two chats in the project, the general chat, two lessons on an idea and an idea graph with an
-    /// inner map, all on this computer.
+    /// inner map, and a rule, all on this computer.
     async fn fill(library: &Library) {
         for (project, text) in [
             (Value::Null, "Hi"),
@@ -646,6 +655,11 @@ mod tests {
         ]});
         library
             .request("PUT", "/projects/ml/ideas/gradient/map", Some(&map))
+            .await
+            .unwrap();
+        let rule = json!({ "scope": "lesson", "text": "Give one example first." });
+        library
+            .request("POST", "/rules", Some(&rule))
             .await
             .unwrap();
     }
@@ -744,6 +758,16 @@ mod tests {
             "earlier lessons moved too"
         );
         assert_material_moved(&library).await;
+        let rules = library.request("GET", "/rules", None).await.unwrap();
+        assert_eq!(
+            rules[0]["text"], "Give one example first.",
+            "the rules moved too"
+        );
+        assert_eq!(
+            library.local(Method::GET, "/rules", None).await.unwrap(),
+            json!([]),
+            "the rules left this computer too"
+        );
         let general = library.request("GET", "/messages", None).await.unwrap();
         assert_eq!(general[0]["text"], "Hi");
         assert_eq!(

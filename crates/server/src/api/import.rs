@@ -13,6 +13,7 @@ use super::{
     messages::{self, Chat, Message},
     projects::{self, Project},
     required,
+    rules::{self, Rule},
     sources::{self, Source},
 };
 use crate::error::{ApiError, is_unique_violation};
@@ -42,6 +43,10 @@ struct Library {
     /// Optional, so a library from before chats were stored still imports.
     #[serde(default)]
     messages: Vec<Message>,
+    /// The learner's standing rules for the agents. Optional, so a library from before rules were
+    /// stored still imports.
+    #[serde(default)]
+    rules: Vec<Rule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,7 +59,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new().route("/import", post(import))
 }
 
-/// Adds every category, project, source, graph, map, chat and message in one transaction: all of it or nothing. A category whose name
+/// Adds every category, project, source, graph, map, chat, message and rule in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
 /// A project or message id that already exists here stops the import with 409.
 async fn import(
@@ -140,6 +145,15 @@ async fn import(
 
     for message in library.messages {
         messages::import(&mut tx, message)
+            .await
+            .map_err(|error| match error {
+                ApiError::Database(error) => already_here(error),
+                other => other,
+            })?;
+    }
+
+    for rule in library.rules {
+        rules::import(&mut tx, rule)
             .await
             .map_err(|error| match error {
                 ApiError::Database(error) => already_here(error),

@@ -19,6 +19,7 @@ use crate::{
     knowledge::{self, Locks},
     library::Library,
     map::{self, Scratch},
+    rules,
 };
 
 /// How the agent teaches and asks, in a file the owner can edit. The app text comes after it.
@@ -105,7 +106,7 @@ pub async fn send(
         ),
         Err(_) => None,
     };
-    let mut instructions = instructions(library, &request, &chat).await?;
+    let mut instructions = instructions(library, &request, &chat, &mut problems).await?;
     let inner_map = in_the_graph(library, &request, &mut instructions, &mut problems).await?;
     let context = chat::notes([
         inner_map
@@ -265,12 +266,13 @@ pub fn all_messages_path(project: &str) -> String {
     format!("/lessons/messages?project={}", chat::encoded(project))
 }
 
-/// How to teach, how LearnShell works, today's date, the project, the idea, and what the learner
+/// How to teach, how LearnShell works, the learner's rules, today's date, the project, the idea, and what the learner
 /// showed in the other lessons on it and on the ideas it builds on. `chat` is this lesson.
 async fn instructions(
     library: &Library,
     request: &Request,
     chat: &Value,
+    problems: &mut Vec<String>,
 ) -> Result<String, String> {
     let projects = library.request("GET", "/projects", None).await?;
     let project = projects
@@ -281,6 +283,7 @@ async fn instructions(
         .ok_or("this project doesn't exist any more")?;
     let today = Local::now().date_naive();
     let mut text = format!("{LESSON}\n{}", chat::APP);
+    text.push_str(&rules::section(library, "lesson", problems).await);
     let _ = write!(text, "\n# Today\n\n{}\n", today.format("%A, %-d %B %Y"));
     let _ = write!(
         text,
@@ -950,9 +953,27 @@ Why?
             agent: Agent::ClaudeCode,
             model: "haiku".into(),
         };
-        let text = instructions(&library, &request, &second["chatId"])
+        for (scope, text) in [
+            ("lesson", "Give one example first."),
+            ("general", "Plan less."),
+        ] {
+            let rule = json!({ "scope": scope, "text": text });
+            library
+                .request("POST", "/rules", Some(&rule))
+                .await
+                .unwrap();
+        }
+        let mut problems = Vec::new();
+        let text = instructions(&library, &request, &second["chatId"], &mut problems)
             .await
             .unwrap();
+        assert!(
+            text.contains("<rule scope=\"lesson\">")
+                && text.contains("- Give one example first.")
+                && !text.contains("Plan less."),
+            "the teacher gets its own rules only: {text}"
+        );
+        assert_eq!(problems, Vec::<String>::new());
         assert!(
             text.contains("earlier lessons on this idea")
                 && text.contains("A key picks out one row.")

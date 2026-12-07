@@ -15,17 +15,7 @@ import {
   type AgentStatus,
   type ServerStatus,
 } from "../lib/commands";
-
-const PROMPTS = [
-  {
-    name: "General chat",
-    text: "You are the LearnShell assistant. You can read every project and its sources, create projects, add sources, and change the plan. Explain what you changed in one or two sentences.",
-  },
-  {
-    name: "Teacher",
-    text: "Find out what the learner already holds, then build toward the goal one reasoning step at a time. After each step, ask for a free answer with reasoning. Judge understanding only from that reasoning, never from self-ratings.",
-  },
-];
+import { addRule, deleteRule, editRule, listRules, SCOPES, type Rule } from "../lib/rules";
 
 export function SettingsView() {
   const [agents, setAgents] = useState<AgentStatus[] | null>(null);
@@ -72,14 +62,7 @@ export function SettingsView() {
         )}
       </Section>
 
-      {PROMPTS.map((prompt) => (
-        <Section key={prompt.name} title={`${prompt.name} prompt`} bare>
-          <textarea
-            defaultValue={prompt.text}
-            className="min-h-32 w-full resize-y rounded-lg border border-line bg-raised px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed outline-none focus:border-line-strong"
-          />
-        </Section>
-      ))}
+      <RulesSection />
 
       <ServerSection />
 
@@ -92,6 +75,119 @@ export function SettingsView() {
 
 const BUTTON = "rounded-md border border-line px-3 py-1 text-xs transition-colors hover:bg-hover disabled:opacity-50";
 const FIELD = "w-64 bg-transparent text-right font-mono text-xs outline-none placeholder:text-faint";
+const RULE_FIELD = "block field-sizing-content w-full resize-none bg-transparent outline-none placeholder:text-faint";
+
+/** Whether a key press in a text box means "done": Enter without Shift, outside an IME composition. */
+const done = (event: React.KeyboardEvent) => event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing;
+
+/**
+ * The learner's standing rules for the agents, by who follows them. Each turn gets them after the
+ * prompt the app ships with. Agents propose rules in the chats; here they're changed or written.
+ */
+function RulesSection() {
+  const { projects } = useLibrary();
+  const [rules, setRules] = useState<Rule[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const load = useCallback(() => listRules().then(setRules, (reason) => setProblem(String(reason))), []);
+  // Loads again when the library does, for example after connecting a server.
+  useEffect(() => void load(), [load, projects]);
+
+  const run = async (action: () => Promise<unknown>) => {
+    setProblem(null);
+    try {
+      await action();
+    } catch (reason) {
+      setProblem(String(reason));
+    }
+    await load();
+  };
+
+  return (
+    <Section title="Rules">
+      {SCOPES.map(({ scope, name }) => (
+        <div key={scope} className="border-line not-first:border-t">
+          <h3 className="px-3.5 pt-3 pb-1 text-xs text-faint">{name}</h3>
+          {rules
+            ?.filter((rule) => rule.scope === scope)
+            .map((rule) => <RuleRow key={rule.id} rule={rule} run={run} />)}
+          <NewRule onAdd={(text) => run(() => addRule(scope, text))} />
+        </div>
+      ))}
+      {problem && <p className="border-t border-line px-3.5 py-3 text-xs text-muted">{problem}</p>}
+    </Section>
+  );
+}
+
+/** One rule, changed in place and saved when the box is left; deleting asks first. */
+function RuleRow({ rule, run }: { rule: Rule; run: (action: () => Promise<unknown>) => Promise<void> }) {
+  const [text, setText] = useState(rule.text);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => setText(rule.text), [rule.text]);
+
+  const save = () => {
+    const changed = text.trim();
+    if (changed && changed !== rule.text) void run(() => editRule(rule, changed));
+    else setText(rule.text);
+  };
+
+  return (
+    <div className="group flex items-start gap-3 px-3.5 py-1.5">
+      <textarea
+        value={text}
+        rows={1}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (!done(event)) return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
+        className={RULE_FIELD}
+      />
+      {confirming ? (
+        <div className="flex shrink-0 gap-2">
+          <button type="button" onClick={() => setConfirming(false)} className={BUTTON}>
+            Cancel
+          </button>
+          <button type="button" onClick={() => void run(() => deleteRule(rule))} className={BUTTON}>
+            Delete
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="shrink-0 text-xs text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-text focus:opacity-100"
+        >
+          Delete
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A box to write a new rule in; Enter adds it. */
+function NewRule({ onAdd }: { onAdd: (text: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  return (
+    <textarea
+      value={text}
+      rows={1}
+      placeholder="Add a rule"
+      onChange={(event) => setText(event.target.value)}
+      onKeyDown={(event) => {
+        if (!done(event)) return;
+        event.preventDefault();
+        const added = text.trim();
+        if (!added) return;
+        setText("");
+        void onAdd(added);
+      }}
+      className={`${RULE_FIELD} px-3.5 pt-1.5 pb-3`}
+    />
+  );
+}
 
 /** Where the data lives: on this computer until a server is connected, then on the server. */
 function ServerSection() {
@@ -381,11 +477,11 @@ function Labelled({ text, hint }: { text: ReactNode; hint: string }) {
   );
 }
 
-function Section({ title, bare, children }: { title: string; bare?: boolean; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-8">
       <h2 className="mb-2 text-xs text-faint">{title}</h2>
-      {bare ? children : <div className="overflow-hidden rounded-lg border border-line">{children}</div>}
+      <div className="overflow-hidden rounded-lg border border-line">{children}</div>
     </section>
   );
 }

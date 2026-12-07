@@ -1491,3 +1491,106 @@ async fn import_brings_the_sources_along() {
     assert_eq!(read["text"], "Hi");
     assert_eq!(read["updatedAt"], "2026-12-02T10:00:00.000Z");
 }
+
+#[tokio::test]
+async fn rules_are_added_changed_and_removed_in_order() {
+    let (app, _dir) = server(None).await;
+    let (_, rules) = call(&app, "GET", "/api/rules", None, None).await;
+    assert_eq!(rules, json!([]));
+    for (scope, text) in [
+        ("lesson", "Give one example first."),
+        ("all", "Answer in German."),
+    ] {
+        let rule = json!({ "scope": scope, "text": format!("  {text} ") });
+        let (status, _) = call(&app, "POST", "/api/rules", None, Some(rule)).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    for bad in [
+        json!({ "scope": "everyone", "text": "Hi" }),
+        json!({ "scope": "all", "text": "  " }),
+    ] {
+        let (status, _) = call(&app, "POST", "/api/rules", None, Some(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (_, rules) = call(&app, "GET", "/api/rules", None, None).await;
+    assert_eq!(rules[0]["text"], "Give one example first.");
+    assert_eq!(rules[1]["scope"], "all");
+
+    let first = format!("/api/rules/{}", rules[0]["id"].as_str().unwrap());
+    let changed = json!({ "scope": "general", "text": "Give two examples first." });
+    let (status, rule) = call(&app, "PUT", &first, None, Some(changed)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rule["scope"], "general");
+    assert_eq!(rule["position"], rules[0]["position"], "it keeps its place");
+    let (status, _) = call(&app, "DELETE", &first, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, "DELETE", &first, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, rules) = call(&app, "GET", "/api/rules", None, None).await;
+    assert_eq!(rules.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_proposed_rule_is_marked_saved_or_dismissed_on_its_message() {
+    let (app, _dir) = server(None).await;
+    let mut ids = Vec::new();
+    for (author, text) in [
+        ("you", "I didn't like that."),
+        ("agent", "<rule scope=\"general\">Ask first.</rule>"),
+        ("agent", "<rule scope=\"all\">Be brief.</rule>"),
+    ] {
+        let message = json!({ "author": author, "text": text });
+        let (_, saved) = call(&app, "POST", "/api/messages", None, Some(message)).await;
+        assert_eq!(saved["ruleState"], Value::Null);
+        ids.push(saved["id"].as_str().unwrap().to_owned());
+    }
+
+    let rule = json!({ "scope": "general", "text": "Ask first.", "messageId": ids[1] });
+    let (status, _) = call(&app, "POST", "/api/rules", None, Some(rule)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let dismissed = Some(json!({ "state": "dismissed" }));
+    let path = |id: &str| format!("/api/messages/{id}/rule");
+    let (status, _) = call(&app, "PUT", &path(&ids[2]), None, dismissed.clone()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, messages) = call(&app, "GET", "/api/messages", None, None).await;
+    assert_eq!(messages[1]["ruleState"], "saved");
+    assert_eq!(messages[2]["ruleState"], "dismissed");
+
+    let (status, _) = call(&app, "PUT", &path(&ids[0]), None, dismissed).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "only an agent proposes rules"
+    );
+    let wrong = Some(json!({ "state": "maybe" }));
+    let (status, _) = call(&app, "PUT", &path(&ids[2]), None, wrong).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rule = json!({ "scope": "all", "text": "Hi", "messageId": "nothing" });
+    let (status, _) = call(&app, "POST", "/api/rules", None, Some(rule)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, rules) = call(&app, "GET", "/api/rules", None, None).await;
+    assert_eq!(
+        rules.as_array().unwrap().len(),
+        1,
+        "a rule for a missing message isn't kept"
+    );
+}
+
+#[tokio::test]
+async fn import_brings_the_rules_along() {
+    let (app, _dir) = server(None).await;
+    let library = json!({
+        "categories": [],
+        "projects": [],
+        "messages": [{ "id": "m1", "author": "agent", "text": "<rule scope=\"all\">Hi</rule>",
+                       "ruleState": "saved", "createdAt": "2026-12-01T10:00:00.000Z" }],
+        "rules": [{ "id": "r1", "scope": "lesson", "text": "Give one example first.",
+                    "position": 3, "createdAt": "2026-12-01T10:00:00.000Z" }]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library.clone())).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, rules) = call(&app, "GET", "/api/rules", None, None).await;
+    assert_eq!(rules, library["rules"]);
+    let (_, messages) = call(&app, "GET", "/api/messages", None, None).await;
+    assert_eq!(messages[0]["ruleState"], "saved");
+}
