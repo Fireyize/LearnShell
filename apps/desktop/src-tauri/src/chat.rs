@@ -13,7 +13,7 @@ use std::{
 
 use chrono::{Local, NaiveDate};
 use learnshell_agents::{
-    Agent, Cache, Progress, Reply, Turn,
+    Access, Agent, Cache, Progress, Reply, Turn,
     attachments::{self, Kind},
     usage::Week,
 };
@@ -24,6 +24,7 @@ use crate::{
     graph,
     knowledge::{self, Locks},
     library::{self, Library},
+    map,
 };
 
 /// What the agents are told, in files the owner can edit. The app text comes after the chat's role.
@@ -129,25 +130,12 @@ pub async fn send(
         None => None,
     };
     let mut problems = Vec::new();
-    let shelf = match message.project.as_deref() {
-        Some(project) => given(
-            knowledge::lay_out(library, &folder, project).await,
-            "the knowledge base and the idea graph",
-            &mut problems,
-        ),
+    let laid = match message.project.as_deref() {
+        Some(project) => Laid::new(library, &folder, project, &mut problems).await,
         None => None,
     };
-    let graph = match (message.project.as_deref(), &shelf) {
-        (Some(project), Some(shelf)) => given(
-            graph::lay_out(library, &folder, project, shelf).await,
-            "the idea graph",
-            &mut problems,
-        ),
-        _ => None,
-    };
     let context = notes([
-        shelf.as_ref().map(|shelf| knowledge::note(shelf, true)),
-        graph.as_ref().map(|_| graph::note()),
+        laid.as_ref().and_then(Laid::note),
         files_note(&folder, &names),
     ]);
     let prompt = prompt(
@@ -168,14 +156,18 @@ pub async fn send(
             prompt: &prompt,
             folder: &folder,
             images: &images,
-            research: message.project.is_some(),
+            access: if message.project.is_some() {
+                Access::Research
+            } else {
+                Access::Read
+            },
         },
         on_progress,
     )
     .await;
     // What the agent changed is taken in even when its answer failed halfway.
-    if let (Some(project), Some(shelf)) = (message.project.as_deref(), shelf) {
-        problems.extend(take_back(library, &folder, project, shelf, graph).await);
+    if let (Some(project), Some(laid)) = (message.project.as_deref(), laid) {
+        problems.extend(take_back(library, &folder, project, laid).await);
     }
     let mut reply = reply?;
     for problem in problems {
@@ -191,16 +183,56 @@ pub async fn send(
     Sent::save(library, "/messages", answer, reply).await
 }
 
-/// Takes the agent's changes to the knowledge base and the idea graph back, and returns what went
-/// wrong, for the learner to read.
-async fn take_back(
-    library: &Library,
-    folder: &Path,
-    project: &str,
+/// What a project chat's agent finds in its folder to change: the knowledge base, the idea graph
+/// and the ideas' inner maps, each as far as the server keeps them.
+struct Laid {
     shelf: knowledge::Shelf,
     graph: Option<graph::Laid>,
-) -> Vec<String> {
-    let ids = match knowledge::take_back(library, folder, project, shelf).await {
+    maps: Option<map::Laid>,
+}
+
+impl Laid {
+    /// Lays everything out in `folder`. What a server is too old to give is added to `problems`.
+    async fn new(
+        library: &Library,
+        folder: &Path,
+        project: &str,
+        problems: &mut Vec<String>,
+    ) -> Option<Self> {
+        let shelf = given(
+            knowledge::lay_out(library, folder, project).await,
+            "the knowledge base and the idea graph",
+            problems,
+        )?;
+        let graph = given(
+            graph::lay_out(library, folder, project, &shelf).await,
+            "the idea graph",
+            problems,
+        );
+        let maps = match graph {
+            Some(_) => given(
+                map::lay_out(library, folder, project).await,
+                "the ideas' inner maps",
+                problems,
+            ),
+            None => None,
+        };
+        Some(Self { shelf, graph, maps })
+    }
+
+    fn note(&self) -> Option<String> {
+        notes([
+            Some(knowledge::note(&self.shelf, true)),
+            self.graph.as_ref().map(|_| graph::note()),
+            self.maps.as_ref().map(map::note),
+        ])
+    }
+}
+
+/// Takes the agent's changes to the knowledge base, the idea graph and the inner maps back, and
+/// returns what went wrong, for the learner to read.
+async fn take_back(library: &Library, folder: &Path, project: &str, laid: Laid) -> Vec<String> {
+    let ids = match knowledge::take_back(library, folder, project, laid.shelf).await {
         Ok(ids) => ids,
         Err(error) => {
             return vec![format!(
@@ -208,17 +240,22 @@ async fn take_back(
             )];
         }
     };
-    let Some(graph) = graph else {
-        return Vec::new();
+    let mut problems = match laid.graph {
+        Some(graph) => match graph::take_back(library, folder, project, graph, &ids).await {
+            Ok(unknown) if unknown.is_empty() => Vec::new(),
+            Ok(unknown) => vec![format!(
+                "left out sources the idea graph named that aren't in the knowledge base: {}",
+                unknown.join(", ")
+            )],
+            Err(error) => vec![format!("couldn't save the idea graph: {error}")],
+        },
+        None => Vec::new(),
     };
-    match graph::take_back(library, folder, project, graph, &ids).await {
-        Ok(unknown) if unknown.is_empty() => Vec::new(),
-        Ok(unknown) => vec![format!(
-            "left out sources the idea graph named that aren't in the knowledge base: {}",
-            unknown.join(", ")
-        )],
-        Err(error) => vec![format!("couldn't save the idea graph: {error}")],
+    // After the graph, which may have added the ideas a new map belongs to.
+    if let Some(maps) = laid.maps {
+        problems.extend(map::take_back(library, folder, project, maps).await);
     }
+    problems
 }
 
 /// What was laid out for the agent, or `None`. When the server is too old to give `what`, the

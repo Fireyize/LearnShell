@@ -796,6 +796,165 @@ async fn import_brings_the_graphs_along() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+fn step(id: &str, title: &str, builds_on: &[&str]) -> Value {
+    json!({ "id": id, "title": title, "buildsOn": builds_on })
+}
+
+#[tokio::test]
+async fn an_ideas_inner_map_is_replaced_whole_and_goes_with_the_idea() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let graph = json!({ "ideas": [idea("keys", "Keys", &[]), idea("joins", "Joins", &["keys"])] });
+    let (status, _) = call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, empty) = call(&app, "GET", "/api/projects/ml/ideas/keys/map", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["steps"], json!([]), "an idea starts without a map");
+    assert_eq!(empty["current"], Value::Null);
+
+    let mut rows = step("rows", "A table holds rows", &[]);
+    rows["state"] = json!("solid");
+    let first = json!({
+        "current": "unique",
+        "steps": [rows, step("unique", "A key is unique", &["rows"])]
+    });
+    let (status, map) = call(
+        &app,
+        "PUT",
+        "/api/projects/ml/ideas/keys/map",
+        None,
+        Some(first),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(map["ideaId"], "keys");
+    assert_eq!(map["steps"][1]["state"], "new", "a new step starts as new");
+
+    // The map is rebuilt: a step is split in two, and the one that stays keeps its state.
+    let second = json!({
+        "current": "pk",
+        "steps": [
+            step("rows", "A table holds rows", &[]),
+            step("unique", "A key picks out one row", &["rows"]),
+            step("pk", "One key is the primary key", &["unique"]),
+        ]
+    });
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/api/projects/ml/ideas/keys/map",
+        None,
+        Some(second),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, map) = call(&app, "GET", "/api/projects/ml/ideas/keys/map", None, None).await;
+    assert_eq!(map["current"], "pk");
+    assert_eq!(
+        map["steps"][0]["state"], "solid",
+        "a step that stays keeps its state"
+    );
+    assert_eq!(map["steps"][2]["buildsOn"], json!(["unique"]));
+
+    let (_, maps) = call(&app, "GET", "/api/projects/ml/maps", None, None).await;
+    assert_eq!(maps.as_array().unwrap().len(), 1, "only ideas with a map");
+    assert_eq!(maps[0]["ideaId"], "keys");
+
+    // Reshaping the graph keeps the maps of the ideas that stay; an idea that goes takes its map.
+    let graph = json!({ "ideas": [idea("keys", "Primary keys", &[])] });
+    call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+    let (_, map) = call(&app, "GET", "/api/projects/ml/ideas/keys/map", None, None).await;
+    assert_eq!(map["steps"].as_array().unwrap().len(), 3);
+    call(
+        &app,
+        "PUT",
+        "/api/projects/ml/graph",
+        None,
+        Some(json!({ "ideas": [] })),
+    )
+    .await;
+    let (status, _) = call(&app, "GET", "/api/projects/ml/ideas/keys/map", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_map_the_app_could_not_show_is_refused() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let graph = json!({ "ideas": [idea("keys", "Keys", &[])] });
+    call(&app, "PUT", "/api/projects/ml/graph", None, Some(graph)).await;
+    let refused = [
+        json!({ "steps": [step("a", "A", &[]), step("a", "Again", &[])] }),
+        json!({ "steps": [step("a", "A", &["b"])] }),
+        json!({ "steps": [step("a", "A", &["a"])] }),
+        json!({ "steps": [step("a", "A", &["b"]), step("b", "B", &["a"])] }),
+        json!({ "steps": [step("a", " ", &[])] }),
+        json!({ "current": "b", "steps": [step("a", "A", &[])] }),
+        json!({ "steps": [{ "id": "a", "title": "A", "state": "great" }] }),
+    ];
+    for map in refused {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            "/api/projects/ml/ideas/keys/map",
+            None,
+            Some(map.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{map}");
+    }
+    let map = json!({ "steps": [step("a", "A", &[])] });
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/api/projects/ml/ideas/nope/map",
+        None,
+        Some(map),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "GET", "/api/projects/nope/maps", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn import_brings_the_maps_along() {
+    let (app, _dir) = server(None).await;
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let mut rows = step("rows", "A table holds rows", &[]);
+    rows["state"] = json!("fading");
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml],
+        "graphs": [{ "projectId": "ml", "ideas": [idea("keys", "Keys", &[])] }],
+        "maps": [{
+            "projectId": "ml", "ideaId": "keys", "current": "unique",
+            "steps": [rows, step("unique", "A key is unique", &["rows"])]
+        }]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, map) = call(&app, "GET", "/api/projects/ml/ideas/keys/map", None, None).await;
+    assert_eq!(map["current"], "unique");
+    assert_eq!(map["steps"][0]["state"], "fading");
+    assert_eq!(map["steps"][1]["buildsOn"], json!(["rows"]));
+
+    // A map for an idea that isn't there stops the whole import.
+    let mut la = project(&json!("c1"));
+    la["id"] = json!("la");
+    let library = json!({
+        "categories": [],
+        "projects": [la],
+        "maps": [{ "projectId": "la", "ideaId": "nope", "steps": [] }]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&app, "GET", "/api/projects/la/maps", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "nothing of it was kept");
+}
+
 /// A server with a known pairing code, written the way a person might type it.
 async fn pairing_server() -> (Router, String, TempDir) {
     let dir = TempDir::new().unwrap();

@@ -14,14 +14,16 @@ interface SourceViewProps {
   id: string;
   /** Words to mark and scroll to. */
   find?: string;
-  /** Back to the graph. */
+  /** The idea it was opened from, which going back returns to; otherwise it returns to the graph. */
+  back?: string;
+  /** Back to the idea or the graph. */
   onClose: () => void;
   /** After the source was deleted. */
   onDeleted: () => void;
 }
 
 /** One source of the knowledge base, read in full where the idea graph usually is. */
-export function SourceView({ project, id, find, onClose, onDeleted }: SourceViewProps) {
+export function SourceView({ project, id, find, back: backTo, onClose, onDeleted }: SourceViewProps) {
   const [source, setSource] = useState<SourceText | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -65,7 +67,7 @@ export function SourceView({ project, id, find, onClose, onDeleted }: SourceView
       onClick={onClose}
       className="mb-3 -ml-2 rounded-md px-2 py-1 text-sm text-muted transition-colors hover:bg-raised hover:text-text"
     >
-      ← Back to the graph
+      ← Back to {backTo ?? "the graph"}
     </button>
   );
 

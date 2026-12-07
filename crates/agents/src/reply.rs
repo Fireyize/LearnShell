@@ -2,8 +2,8 @@
 //!
 //! Every turn starts the agent fresh and leaves nothing behind: the conversation lives in
 //! LearnShell's data, so it can move between computers and agents. The agent may only read the
-//! files in its folder, or also write there and search the web when it researches, and gets none
-//! of the owner's own instructions, hooks or plugins.
+//! files in its folder, or also write there and search the web when it researches, or write one
+//! file in a folder of its own, and gets none of the owner's own instructions, hooks or plugins.
 
 use std::{
     path::{Path, PathBuf},
@@ -37,9 +37,19 @@ pub struct Turn<'a> {
     /// Images that came with the new message. Claude Code opens them from the folder itself;
     /// Codex gets them with the message.
     pub images: &'a [PathBuf],
-    /// Whether the agent may search the web and write files in its folder. Otherwise it only
-    /// reads.
-    pub research: bool,
+    /// What the agent may do besides reading the files in its folder.
+    pub access: Access<'a>,
+}
+
+/// What an agent may do besides reading the files in its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access<'a> {
+    /// Nothing more.
+    Read,
+    /// Write files in its folder and search the web.
+    Research,
+    /// Write only `file` in its folder, which holds nothing else, and read the files in `reads`.
+    OneFile { file: &'a str, reads: &'a Path },
 }
 
 /// The agent's whole answer to one message.
@@ -109,13 +119,13 @@ pub async fn reply(
             tokio::fs::write(&file, turn.instructions)
                 .await
                 .map_err(|error| format!("couldn't prepare the message: {error}"))?;
-            command.args(claude_args(turn.model, &file, turn.research));
+            command.args(claude_args(turn.model, &file, turn.access));
             (turn.prompt.to_owned(), Some(file))
         }
         Agent::Codex => {
             // Codex takes extra instructions only on its command line, which a `.cmd` launcher
             // limits to 8191 characters, so they go first in the message instead.
-            command.args(codex_args(turn.model, turn.images, turn.research));
+            command.args(codex_args(turn.model, turn.images, turn.access));
             let prompt = format!(
                 "<learnshell_instructions>
 {}
@@ -194,7 +204,7 @@ async fn run(
     answer.finish(&errors)
 }
 
-fn claude_args(model: &str, instructions: &Path, research: bool) -> Vec<String> {
+fn claude_args(model: &str, instructions: &Path, access: Access) -> Vec<String> {
     let mut args: Vec<String> = [
         "--print",
         "--output-format",
@@ -215,8 +225,9 @@ fn claude_args(model: &str, instructions: &Path, research: bool) -> Vec<String> 
     .into();
     args.push(instructions.display().to_string());
     // Only in the chat's folder: Claude Code refuses anything outside it, writing included.
-    if research {
-        args.extend(
+    match access {
+        Access::Read => args.extend(["--tools", "Read"].map(str::to_owned)),
+        Access::Research => args.extend(
             [
                 "--tools",
                 "Read,Write,Edit,Glob,Grep,WebSearch,WebFetch",
@@ -226,14 +237,21 @@ fn claude_args(model: &str, instructions: &Path, research: bool) -> Vec<String> 
                 "acceptEdits",
             ]
             .map(str::to_owned),
-        );
-    } else {
-        args.extend(["--tools", "Read"].map(str::to_owned));
+        ),
+        // Writing asks for permission, which nobody can give here, except for the one file.
+        Access::OneFile { file, reads } => args.extend([
+            "--tools".into(),
+            "Read,Write,Edit".into(),
+            "--add-dir".into(),
+            reads.display().to_string(),
+            "--allowedTools".into(),
+            format!("Edit(./{file})"),
+        ]),
     }
     args
 }
 
-fn codex_args(model: &str, images: &[PathBuf], research: bool) -> Vec<String> {
+fn codex_args(model: &str, images: &[PathBuf], access: Access) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
         "--json",
@@ -246,12 +264,13 @@ fn codex_args(model: &str, images: &[PathBuf], research: bool) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
-    // Writing stays inside the chat's folder.
-    if research {
-        args.extend(["--sandbox", "workspace-write", "-c", "web_search=live"].map(str::to_owned));
-    } else {
-        args.extend(["--sandbox", "read-only"].map(str::to_owned));
-    }
+    // Writing stays inside the agent's folder. Codex reads anywhere, so it finds `reads` itself.
+    let sandbox: &[&str] = match access {
+        Access::Read => &["--sandbox", "read-only"],
+        Access::Research => &["--sandbox", "workspace-write", "-c", "web_search=live"],
+        Access::OneFile { .. } => &["--sandbox", "workspace-write"],
+    };
+    args.extend(sandbox.iter().map(|arg| (*arg).to_owned()));
     // `--image=` keeps the message's `-` from being read as one more image.
     args.extend(
         images

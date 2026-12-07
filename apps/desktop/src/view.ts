@@ -6,7 +6,9 @@ export type View =
   | {
       kind: "project";
       id: string;
-      /** A source open in place of the idea graph. */
+      /** The id of an idea open in place of the idea graph. */
+      idea?: string;
+      /** A source open in place of the idea graph or the idea, over the idea when it came from there. */
       source?: string;
       /** Words to mark in that source, like the idea it was opened from. */
       find?: string;
@@ -20,7 +22,7 @@ export interface OpenLesson {
 
 export function sameView(a: View, b: View): boolean {
   if (a.kind !== "project" || b.kind !== "project") return a.kind === b.kind;
-  return a.id === b.id && a.source === b.source && a.find === b.find;
+  return a.id === b.id && a.idea === b.idea && a.source === b.source && a.find === b.find;
 }
 
 /** The same screen, whatever the project page shows in place of its graph. */

@@ -255,7 +255,7 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category, project, idea graph, source, chat and lesson on this computer to the connected
+    /// Moves every category, project, idea graph with its inner maps, source, chat and lesson on this computer to the connected
     /// server, then removes them here. Returns how many projects moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
@@ -307,20 +307,19 @@ impl Library {
             })
         });
         if let Some(graph) = linked {
-            // The project isn't on the server yet, so its own "not found" is fine here.
             let project = graph["projectId"].as_str().unwrap_or_default();
-            if let Err(error) = self
-                .remote(
-                    &server,
-                    Method::GET,
-                    &crate::graph::graph_path(project),
-                    None,
-                )
-                .await
-                && error == UPDATE_SERVER
-            {
-                return Err(error);
-            }
+            self.knows(&server, &crate::graph::graph_path(project))
+                .await?;
+        }
+        let mut maps = Vec::new();
+        for graph in &graphs {
+            let project = graph["projectId"].as_str().unwrap_or_default();
+            maps.extend(self.local_list(&crate::map::maps_path(project)).await?);
+        }
+        // An older server would drop them.
+        if let Some(map) = maps.first() {
+            let project = map["projectId"].as_str().unwrap_or_default();
+            self.knows(&server, &crate::map::maps_path(project)).await?;
         }
         let mut sources = Vec::new();
         for project in &projects {
@@ -328,18 +327,13 @@ impl Library {
             sources.extend(self.local_list(&path).await?);
         }
         if let Some(source) = sources.first() {
-            // The project isn't on the server yet, so its own "not found" is fine here.
             let project = source["projectId"].as_str().unwrap_or_default();
-            let path = crate::knowledge::sources_path(project);
-            if let Err(error) = self.remote(&server, Method::GET, &path, None).await
-                && error == UPDATE_SERVER
-            {
-                return Err(error);
-            }
+            self.knows(&server, &crate::knowledge::sources_path(project))
+                .await?;
         }
         let library = json!({
-            "categories": categories, "projects": projects, "graphs": graphs, "sources": sources,
-            "chats": chats, "messages": messages
+            "categories": categories, "projects": projects, "graphs": graphs, "maps": maps,
+            "sources": sources, "chats": chats, "messages": messages
         });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
@@ -360,6 +354,15 @@ impl Library {
             .await?;
         }
         Ok(projects.len())
+    }
+
+    /// Fails when `server` is too old to have the route `path` of a project. The project isn't on
+    /// the server yet, so its own "not found" is fine.
+    async fn knows(&self, server: &Server, path: &str) -> Result<(), String> {
+        match self.remote(server, Method::GET, path, None).await {
+            Err(error) if error == UPDATE_SERVER => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// The web client, for fetching pages.
@@ -578,8 +581,8 @@ mod tests {
         })
     }
 
-    /// Two chats in the project, the general chat, two lessons on an idea and an idea graph, all on
-    /// this computer.
+    /// Two chats in the project, the general chat, two lessons on an idea and an idea graph with an
+    /// inner map, all on this computer.
     async fn fill(library: &Library) {
         for (project, text) in [
             (Value::Null, "Hi"),
@@ -638,6 +641,41 @@ mod tests {
             .request("PUT", "/projects/ml/graph", Some(&graph))
             .await
             .unwrap();
+        let map = json!({ "current": "slope", "steps": [
+            { "id": "slope", "title": "A derivative is a slope", "state": "fading" }
+        ]});
+        library
+            .request("PUT", "/projects/ml/ideas/gradient/map", Some(&map))
+            .await
+            .unwrap();
+    }
+
+    /// The idea graph, the knowledge base and the inner maps that `fill` made are on the server.
+    async fn assert_material_moved(library: &Library) {
+        let graphs = library.request("GET", "/graphs", None).await.unwrap();
+        assert_eq!(graphs[0]["current"], "gd", "the idea graph moved too");
+        assert_eq!(graphs[0]["ideas"][0]["state"], "solid");
+        assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
+        let sources = library
+            .request("GET", "/projects/ml/sources/texts", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            graphs[0]["ideas"][0]["sources"],
+            json!([sources[0]["id"]]),
+            "each idea's sources moved too"
+        );
+        assert_eq!(graphs[0]["ideas"][0]["questions"][0]["text"], "Why minus?");
+        let map = library
+            .request("GET", "/projects/ml/ideas/gradient/map", None)
+            .await
+            .unwrap();
+        assert_eq!(map["current"], "slope", "the inner maps moved too");
+        assert_eq!(map["steps"][0]["state"], "fading");
+        assert_eq!(
+            sources[0]["text"], "Gradients.",
+            "the knowledge base moved too"
+        );
     }
 
     #[tokio::test]
@@ -705,24 +743,7 @@ mod tests {
             lessons[1]["title"], "An earlier lesson",
             "earlier lessons moved too"
         );
-        let graphs = library.request("GET", "/graphs", None).await.unwrap();
-        assert_eq!(graphs[0]["current"], "gd", "the idea graph moved too");
-        assert_eq!(graphs[0]["ideas"][0]["state"], "solid");
-        assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
-        let sources = library
-            .request("GET", "/projects/ml/sources/texts", None)
-            .await
-            .unwrap();
-        assert_eq!(
-            graphs[0]["ideas"][0]["sources"],
-            json!([sources[0]["id"]]),
-            "each idea's sources moved too"
-        );
-        assert_eq!(graphs[0]["ideas"][0]["questions"][0]["text"], "Why minus?");
-        assert_eq!(
-            sources[0]["text"], "Gradients.",
-            "the knowledge base moved too"
-        );
+        assert_material_moved(&library).await;
         let general = library.request("GET", "/messages", None).await.unwrap();
         assert_eq!(general[0]["text"], "Hi");
         assert_eq!(

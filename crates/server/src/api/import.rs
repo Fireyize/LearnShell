@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 
 use super::{
     graphs::{self, Graph},
+    maps::{self, Map},
     messages::{self, Chat, Message},
     projects::{self, Project},
     required,
@@ -27,6 +28,9 @@ struct Library {
     /// imports.
     #[serde(default)]
     graphs: Vec<Graph>,
+    /// The ideas' inner maps. Optional, so a library from before maps were stored still imports.
+    #[serde(default)]
+    maps: Vec<Map>,
     /// The projects' knowledge bases. Optional, so a library from before sources were stored
     /// still imports.
     #[serde(default)]
@@ -50,7 +54,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new().route("/import", post(import))
 }
 
-/// Adds every category, project, source, graph, chat and message in one transaction: all of it or nothing. A category whose name
+/// Adds every category, project, source, graph, map, chat and message in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
 /// A project or message id that already exists here stops the import with 409.
 async fn import(
@@ -111,6 +115,16 @@ async fn import(
             .await
             .map_err(|error| match error {
                 ApiError::NotFound => ApiError::invalid("a graph names a project that isn't there"),
+                other => other,
+            })?;
+    }
+
+    // After the graphs, since a map belongs to an idea.
+    for map in library.maps {
+        maps::write(&mut tx, map)
+            .await
+            .map_err(|error| match error {
+                ApiError::NotFound => ApiError::invalid("a map names an idea that isn't there"),
                 other => other,
             })?;
     }

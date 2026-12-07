@@ -16,6 +16,7 @@ import {
   type Sent,
 } from "./commands";
 import { useLibrary } from "../data/library";
+import { reloadMaps } from "./maps";
 import { reloadSources } from "./sources";
 import { noteCache, noteWeek } from "./usage";
 
@@ -117,27 +118,26 @@ function useTalk(key: string, read: () => Promise<ChatMessage[]>): ChatState {
  */
 function useSwitch(key: string, what: string, begin: () => Promise<unknown>) {
   const chat = useSyncExternalStore(subscribe, () => talks.get(key)?.chat ?? null);
-
-  /** Shows an earlier one; writing in it makes it the one in use again. */
-  const open = useCallback(
-    (id: string) => {
-      if (talks.get(key)?.reply != null) return;
-      change(key, { chat: id, messages: null, error: null });
-    },
-    [key],
-  );
-
-  const start = useCallback(async () => {
-    if (talks.get(key)?.reply != null) return;
-    try {
-      await begin();
-      change(key, { chat: null, messages: [], error: null });
-    } catch (error) {
-      change(key, { error: `Couldn't start a new ${what}: ${String(error)}` });
-    }
-  }, [key, what, begin]);
-
+  const open = useCallback((id: string) => pick(key, id), [key]);
+  const start = useCallback(() => fresh(key, what, begin), [key, what, begin]);
   return { chat, open, start };
+}
+
+/** Shows an earlier one, or with `null` the one in use; writing in it makes it the one in use again. */
+function pick(key: string, id: string | null) {
+  if (talks.get(key)?.reply != null) return;
+  change(key, { chat: id, messages: null, error: null });
+}
+
+/** Begins a fresh one with `begin`; the old one stays. */
+async function fresh(key: string, what: string, begin: () => Promise<unknown>) {
+  if (talks.get(key)?.reply != null) return;
+  try {
+    await begin();
+    change(key, { chat: null, messages: [], error: null });
+  } catch (error) {
+    change(key, { error: `Couldn't start a new ${what}: ${String(error)}` });
+  }
 }
 
 /**
@@ -169,11 +169,12 @@ export function useChat(project: string | null) {
             onProgress,
           ),
         read,
-        // A project chat's agent may have changed the knowledge base and the idea graph.
+        // A project chat's agent may have changed the knowledge base, the idea graph and the maps.
       ).then(() => {
         if (!project) return;
         void reloadSources(project);
         void reload();
+        reloadMaps(project);
       }),
     [key, project, chat, read, reload],
   );
@@ -187,7 +188,7 @@ export function useChat(project: string | null) {
  * the learner's last message again after a failed answer.
  */
 export function useLesson(project: string, lesson: string, buildsOn: Prerequisite[]) {
-  const key = `lesson:${project}\n${lesson}`;
+  const key = lessonKey(project, lesson);
   const begin = useCallback(() => newLesson(project, lesson), [project, lesson]);
   const { chat, open, start } = useSwitch(key, "lesson", begin);
   const read = useCallback(() => lessonMessages(project, lesson, chat), [project, lesson, chat]);
@@ -202,10 +203,23 @@ export function useLesson(project: string, lesson: string, buildsOn: Prerequisit
         agent,
         (onProgress) => sendLesson(project, lesson, chat, buildsOn, text, agent, model, onProgress),
         read,
-      );
+        // The teacher may have built or changed the idea's inner map.
+      ).then(() => reloadMaps(project));
     },
     [key, project, lesson, chat, buildsOn, read],
   );
 
   return { ...state, send, open, start };
+}
+
+const lessonKey = (project: string, lesson: string) => `lesson:${project}\n${lesson}`;
+
+/** Shows an earlier lesson on an idea the next time it opens, or with `null` the one in use. */
+export function pickLesson(project: string, lesson: string, chat: string | null) {
+  pick(lessonKey(project, lesson), chat);
+}
+
+/** Starts a fresh lesson on an idea, which begins by itself when it opens; the old ones stay. */
+export function startLesson(project: string, lesson: string): Promise<void> {
+  return fresh(lessonKey(project, lesson), "lesson", () => newLesson(project, lesson));
 }

@@ -6,6 +6,7 @@ mod graph;
 mod knowledge;
 mod lesson;
 mod library;
+mod map;
 mod update;
 
 use std::{

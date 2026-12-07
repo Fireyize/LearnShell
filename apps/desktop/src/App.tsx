@@ -60,8 +60,10 @@ export function App() {
       } else if (event.key === "Escape" && (paletteOpen || lesson)) {
         // Escape leaves the top layer only: the palette first, then the lesson, then an open source.
         back();
-      } else if (event.key === "Escape" && view.kind === "project" && view.source && !typing(event.target)) {
-        navigate({ kind: "project", id: view.id });
+      } else if (event.key === "Escape" && view.kind === "project" && !typing(event.target)) {
+        // A source goes back to the idea it was opened from, if any; an idea goes back to the graph.
+        if (view.source) navigate({ kind: "project", id: view.id, idea: view.idea });
+        else if (view.idea) navigate({ kind: "project", id: view.id });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -84,26 +86,29 @@ export function App() {
     <div className="flex h-screen">
       <Sidebar view={view} onNavigate={navigate} />
       <main ref={main} key={view.kind === "project" ? view.id : view.kind} className="min-w-0 flex-1 overflow-y-auto">
-        {view.kind === "plan" && <PlanView onOpenLesson={openLesson} />}
+        {view.kind === "plan" && <PlanView onNavigate={navigate} />}
         {view.kind === "chat" && <ChatView />}
         {view.kind === "settings" && <SettingsView />}
-        {project && (
+        {view.kind === "project" && project && (
           <ProjectView
             key={project.id}
             project={project}
-            source={view.kind === "project" ? view.source : undefined}
-            find={view.kind === "project" ? view.find : undefined}
-            onOpenSource={(source, find) => navigate({ kind: "project", id: project.id, source, find })}
-            onCloseSource={(gone) => (gone ? replace : navigate)({ kind: "project", id: project.id })}
+            idea={view.idea}
+            source={view.source}
+            find={view.find}
+            covered={lesson !== null}
+            onOpenIdea={(idea) => navigate({ kind: "project", id: project.id, idea })}
+            onCloseIdea={() => navigate({ kind: "project", id: project.id })}
+            // A source opened from an idea's page goes back to that page.
+            onOpenSource={(source, find) => navigate({ kind: "project", id: project.id, idea: view.idea, source, find })}
+            onCloseSource={(gone) => (gone ? replace : navigate)({ kind: "project", id: project.id, idea: view.idea })}
             onOpenLesson={openLesson}
           />
         )}
       </main>
 
       {lesson && <LessonView key={`${lesson.project}/${lesson.title}`} lesson={lesson} />}
-      {paletteOpen && (
-        <CommandPalette onNavigate={navigate} onOpenLesson={openLesson} onClose={() => setPaletteOpen(false)} />
-      )}
+      {paletteOpen && <CommandPalette onNavigate={navigate} onClose={() => setPaletteOpen(false)} />}
     </div>
   );
 }

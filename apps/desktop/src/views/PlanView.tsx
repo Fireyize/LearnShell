@@ -5,7 +5,7 @@ import { tint } from "../lib/color";
 import { useLibrary } from "../data/library";
 import { SESSIONS, type Project, type Session } from "../data/sample";
 import { addDays, mondayOf, relativeDays, shortDate, startOfToday } from "../lib/dates";
-import type { OpenLesson } from "../view";
+import type { View } from "../view";
 
 const WEEKS = 5;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -14,10 +14,10 @@ const MAX_IN_CELL = 4;
 /** The project colour mixed into black, for blocks that stay calm on an OLED screen. */
 
 interface PlanViewProps {
-  onOpenLesson: (lesson: OpenLesson) => void;
+  onNavigate: (view: View) => void;
 }
 
-export function PlanView({ onOpenLesson }: PlanViewProps) {
+export function PlanView({ onNavigate }: PlanViewProps) {
   const today = startOfToday();
   const firstDay = mondayOf(today);
   const firstOffset = Math.round((firstDay.getTime() - today.getTime()) / 86_400_000);
@@ -51,7 +51,7 @@ export function PlanView({ onOpenLesson }: PlanViewProps) {
         </div>
       </section>
 
-      <DayAgenda offset={selected} date={addDays(today, selected)} onOpenLesson={onOpenLesson} />
+      <DayAgenda offset={selected} date={addDays(today, selected)} onNavigate={onNavigate} />
     </div>
   );
 }
@@ -120,10 +120,10 @@ function DayCell({ offset, date, selected, onSelect }: DayCellProps) {
 interface DayAgendaProps {
   offset: number;
   date: Date;
-  onOpenLesson: (lesson: OpenLesson) => void;
+  onNavigate: (view: View) => void;
 }
 
-function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
+function DayAgenda({ offset, date, onNavigate }: DayAgendaProps) {
   const { projects } = useLibrary();
   const exams = examsOn(projects, offset);
   const sessions = sessionsOn(projects, offset);
@@ -148,7 +148,7 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
         <button
           type="button"
           key={`${session.project}-${session.title}`}
-          onClick={() => onOpenLesson({ project: session.project, title: session.title })}
+          onClick={() => onNavigate(sessionPlace(session, project))}
           className="flex items-start gap-2.5 rounded-lg p-3 text-left transition hover:brightness-125"
           style={{ background: tint(project.color, 26) }}
         >
@@ -165,6 +165,16 @@ function DayAgenda({ offset, date, onOpenLesson }: DayAgendaProps) {
       {exams.length === 0 && sessions.length === 0 && <p className="text-faint">Nothing planned.</p>}
     </aside>
   );
+}
+
+/**
+ * Where a session opens: the page of the idea it's named after, where the learner starts the lesson.
+ * A session that matches no idea, like a practice exam, opens its project until sessions have pages
+ * of their own.
+ */
+function sessionPlace(session: Session, project: Project): View {
+  const idea = project.ideas.find((candidate) => candidate.label === session.title);
+  return { kind: "project", id: project.id, idea: idea?.id };
 }
 
 function ExamCard({ project }: { project: Project }) {

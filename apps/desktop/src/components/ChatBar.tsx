@@ -220,7 +220,7 @@ function CacheFlame({ talk, cache }: { talk: Talk; cache: ChatCache }) {
 }
 
 /** What an earlier chat or lesson is called when the learner hasn't written in it. */
-const UNTITLED: Record<Talk, string> = { chat: "Files", lesson: "Not answered yet" };
+export const UNTITLED: Record<Talk, string> = { chat: "Files", lesson: "Not answered yet" };
 
 /** The earlier chats, to go back to one. */
 function History({
@@ -286,7 +286,7 @@ function History({
 }
 
 /** A time as "14:02" today, otherwise "5 Dec". */
-function when(iso: string): string {
+export function when(iso: string): string {
   const date = new Date(iso);
   return date.toDateString() === new Date().toDateString()
     ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })

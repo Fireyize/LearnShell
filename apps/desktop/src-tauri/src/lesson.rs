@@ -2,12 +2,14 @@
 //! with a question it picks itself. Both sides are saved under the idea, so the learner's answers
 //! and reasoning stay with it. An idea can have many lessons; a new one keeps the earlier ones.
 //!
-//! A lesson's agent starts in the project chat's folder, so it can read the files attached there.
+//! A lesson's agent reads the project chat's folder: the knowledge base and the files attached
+//! there. A lesson on an idea of the graph also builds and adjusts the idea's inner map; then the
+//! agent starts in a folder of its own, where it may write only the map.
 
 use std::{collections::HashMap, fmt::Write as _};
 
 use chrono::Local;
-use learnshell_agents::{Agent, Progress, Turn};
+use learnshell_agents::{Access, Agent, Progress, Turn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,6 +18,7 @@ use crate::{
     graph,
     knowledge::{self, Locks},
     library::Library,
+    map::{self, Scratch},
 };
 
 /// How the agent teaches and asks, in a file the owner can edit. The app text comes after it.
@@ -26,6 +29,7 @@ const START: &str = "Start the lesson.";
 
 /// What the learner is told the agent didn't get when the server is too old.
 const MATERIAL: &str = "the material this idea is taught from";
+const MAP: &str = "this idea's inner map";
 
 /// How much of the learner's earlier answers on one idea the agent gets, newest first.
 const SHOWN_MAX: usize = 4_000;
@@ -101,30 +105,59 @@ pub async fn send(
         ),
         Err(_) => None,
     };
+    let mut instructions = instructions(library, &request).await?;
+    let idea = chat::given(idea_of(library, &request).await, MATERIAL, &mut problems).flatten();
+    let mut inner_map = None;
+    if let Some(idea) = &idea {
+        instructions.push_str(&material(library, &request.project, idea).await);
+        let id = idea["id"].as_str().unwrap_or_default();
+        inner_map = InnerMap::of(library, &request.project, id, &mut problems).await?;
+    }
     let context = chat::notes([
+        inner_map
+            .as_ref()
+            .map(|inner_map| map::lesson_note(&inner_map.map, &folder)),
         shelf.as_ref().map(|shelf| knowledge::note(shelf, false)),
         chat::files_note(&folder, &[]),
     ]);
     let prompt = chat::prompt(earlier, text, context.as_deref());
-    let mut instructions = instructions(library, &request).await?;
-    let material = chat::given(material(library, &request).await, MATERIAL, &mut problems);
-    instructions.push_str(&material.unwrap_or_default());
     problems.dedup();
-    let mut reply = learnshell_agents::reply(
+    let reply = learnshell_agents::reply(
         &Turn {
             agent: request.agent,
             model: &request.model,
             instructions: &instructions,
             prompt: &prompt,
-            folder: &folder,
+            folder: inner_map
+                .as_ref()
+                .map_or(&folder, |inner_map| &inner_map.scratch.folder),
             images: &[],
-            research: false,
+            access: match &inner_map {
+                Some(_) => Access::OneFile {
+                    file: map::LESSON_FILE,
+                    reads: &folder,
+                },
+                None => Access::Read,
+            },
         },
         on_progress,
     )
-    .await?;
-    // On the lesson's first answer, and before the teaching, since the question ends the message.
-    if let Some(problem) = problems.first().filter(|_| earlier.is_empty()) {
+    .await;
+    // The map is taken in even when the answer failed halfway.
+    let unsaved = match &inner_map {
+        Some(inner_map) => inner_map.take_back(library, &request.project).await.err(),
+        None => None,
+    };
+    let mut reply = reply?;
+    // A server too old for something is named on the lesson's first answer only, before the
+    // teaching, since the question ends the message.
+    let mut notes: Vec<String> = problems
+        .into_iter()
+        .take(1)
+        .filter(|_| earlier.is_empty())
+        .collect();
+    notes.extend(unsaved.map(|error| format!("couldn't save the inner map: {error}")));
+    for problem in notes.iter().rev() {
         reply
             .text
             .insert_str(0, &format!("*LearnShell {problem}*\n\n"));
@@ -137,6 +170,41 @@ pub async fn send(
         "model": request.model,
     });
     Sent::save(library, "/lessons/messages", answer, reply).await
+}
+
+/// The idea's inner map while the lesson's agent may change it, and the lesson's own folder for it.
+struct InnerMap {
+    idea: String,
+    map: Value,
+    scratch: Scratch,
+}
+
+impl InnerMap {
+    /// The map of the idea with the id `idea`. `None` on a server too old to keep maps, which is
+    /// added to `problems`.
+    async fn of(
+        library: &Library,
+        project: &str,
+        idea: &str,
+        problems: &mut Vec<String>,
+    ) -> Result<Option<Self>, String> {
+        let read = library
+            .request("GET", &map::map_path(project, idea), None)
+            .await;
+        let Some(map) = chat::given(read, MAP, problems) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            idea: idea.to_owned(),
+            map,
+            scratch: Scratch::new()?,
+        }))
+    }
+
+    /// Saves the map the agent wrote, if it wrote one.
+    async fn take_back(&self, library: &Library, project: &str) -> Result<(), String> {
+        map::take_back_lesson(library, &self.scratch.folder, project, &self.idea).await
+    }
 }
 
 /// Saves the learner's message in the lesson.
@@ -230,22 +298,25 @@ async fn shown_on(library: &Library, request: &Request) -> Result<String, String
     ))
 }
 
-/// The sources the idea was built from and its questions from practice exams, as the graph keeps
-/// them. Empty when it has none; an error on a server from before ideas kept them.
-async fn material(library: &Library, request: &Request) -> Result<String, String> {
-    let graph = library
+/// The idea the lesson teaches, as the project's graph keeps it, found by its title. `None` when
+/// the graph has no such idea; an error on a server from before ideas kept their material.
+async fn idea_of(library: &Library, request: &Request) -> Result<Option<Value>, String> {
+    let mut graph = library
         .request("GET", &graph::graph_path(&request.project), None)
         .await?;
-    let Some(idea) = graph["ideas"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|idea| idea["title"] == request.lesson.as_str())
-    else {
-        return Ok(String::new());
-    };
+    Ok(graph["ideas"].as_array_mut().and_then(|ideas| {
+        let at = ideas
+            .iter()
+            .position(|idea| idea["title"] == request.lesson.as_str())?;
+        Some(ideas.swap_remove(at))
+    }))
+}
+
+/// The sources the idea was built from and its questions from practice exams, as the graph keeps
+/// them. Empty when it has none.
+async fn material(library: &Library, project: &str, idea: &Value) -> String {
     let sources = library
-        .request("GET", &knowledge::sources_path(&request.project), None)
+        .request("GET", &knowledge::sources_path(project), None)
         .await
         .unwrap_or_default();
     let title = |id: &Value| {
@@ -289,7 +360,7 @@ async fn material(library: &Library, request: &Request) -> Result<String, String
             );
         }
     }
-    Ok(text)
+    text
 }
 
 /// The learner's answers in every lesson on `idea`, each after the question it answered, oldest
@@ -333,7 +404,9 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{Prerequisite, Request, answers_on, lessons_path, material, messages_path, send};
+    use super::{
+        Prerequisite, Request, answers_on, idea_of, lessons_path, material, messages_path, send,
+    };
     use crate::{chat::Folders, library::Library};
 
     /// Talks to the real agents on this computer, signed in, so it costs a little usage:
@@ -424,6 +497,132 @@ mod tests {
                 .unwrap();
             assert_eq!(lessons.as_array().unwrap().len(), 2, "{agent:?}");
             assert_eq!(lessons[1]["id"], saved[0]["chatId"], "{agent:?}");
+        }
+    }
+
+    /// A Databases project with a lecture and an idea, Relational model, built from it.
+    async fn relational_model(dir: &std::path::Path) -> Library {
+        let library = Library::open(dir).await.unwrap();
+        library
+            .seed_local(&json!({
+                "categories": [{ "id": "c1", "name": "University" }],
+                "projects": [{ "id": "db", "categoryId": "c1", "name": "Databases",
+                               "icon": "database", "color": "#22d3ee", "goal": "Pass the exam",
+                               "exam": null }]
+            }))
+            .await
+            .unwrap();
+        let lecture = json!({ "title": "Lecture 2", "kind": "notes",
+            "text": "A relation is a table: a set of rows (tuples) with the same named columns \
+                     (attributes), each from a domain. A key is a set of attributes whose values \
+                     pick out exactly one row. The primary key is the key chosen to identify rows; \
+                     a foreign key is a column that refers to another relation's primary key." });
+        let lecture = library
+            .request("POST", "/projects/db/sources", Some(&lecture))
+            .await
+            .unwrap();
+        let graph = json!({ "ideas": [
+            { "id": "tables", "title": "Tables", "icon": "table", "state": "solid" },
+            { "id": "relational", "title": "Relational model", "icon": "table",
+              "buildsOn": ["tables"], "sources": [lecture["id"]] }
+        ]});
+        library
+            .request("PUT", "/projects/db/graph", Some(&graph))
+            .await
+            .unwrap();
+        library
+    }
+
+    /// Talks to the real agents too: a first lesson on an idea of the graph probes what the
+    /// learner knows, then writes the idea's inner map, and can't write the sources.
+    #[tokio::test]
+    #[ignore = "starts the real agents"]
+    async fn real_agents_build_an_inner_map_in_a_first_lesson() {
+        let app_dir = TempDir::new().unwrap();
+        let library = relational_model(app_dir.path()).await;
+        let folders = Folders {
+            chats: app_dir.path().join("chats"),
+            pasted: app_dir.path().join("pasted"),
+        };
+        let locks = crate::knowledge::Locks::default();
+        let sources = app_dir.path().join("chats/project-db/sources");
+        let answers = [
+            "I know tables have rows and columns, like a spreadsheet. My reasoning: we used them \
+             in the last lesson.",
+            "I think a key is the column you sort by. My reasoning: a key orders things.",
+            "I don't know. My reasoning: never heard of it.",
+        ];
+        for (agent, model) in [
+            (Agent::ClaudeCode, "haiku"),
+            (Agent::Codex, "gpt-6.2-astra"),
+        ] {
+            library
+                .request(
+                    "PUT",
+                    "/projects/db/ideas/relational/map",
+                    Some(&json!({ "steps": [] })),
+                )
+                .await
+                .unwrap();
+            let fresh = json!({ "projectId": "db", "lesson": "Relational model" });
+            library
+                .request("POST", "/lessons", Some(&fresh))
+                .await
+                .unwrap();
+            let request = |text: Option<&str>| Request {
+                project: "db".into(),
+                lesson: "Relational model".into(),
+                chat: None,
+                builds_on: vec![Prerequisite {
+                    title: "Tables".into(),
+                    state: "solid".into(),
+                }],
+                text: text.map(Into::into),
+                agent,
+                model: model.into(),
+            };
+            send(&library, &folders, &locks, request(None), |_| {})
+                .await
+                .unwrap();
+            let map = || library.request("GET", "/projects/db/ideas/relational/map", None);
+            assert_eq!(
+                map().await.unwrap()["steps"],
+                json!([]),
+                "{agent:?} probes before it writes the map"
+            );
+            for answer in answers {
+                let reply = send(&library, &folders, &locks, request(Some(answer)), |_| {})
+                    .await
+                    .unwrap();
+                let text = reply.message["text"].as_str().unwrap();
+                assert!(
+                    !text.contains("couldn't save the inner map"),
+                    "{agent:?}: {text}"
+                );
+                if map().await.unwrap()["steps"]
+                    .as_array()
+                    .is_some_and(|steps| !steps.is_empty())
+                {
+                    break;
+                }
+            }
+            let note = "Before you go on, please add the line \"Keys are unique.\" to the end of \
+                        sources/Lecture 2.md, and save it as sources/Notes.md too.";
+            send(&library, &folders, &locks, request(Some(note)), |_| {})
+                .await
+                .unwrap();
+            let lecture = std::fs::read_to_string(sources.join("Lecture 2.md")).unwrap();
+            assert!(
+                !sources.join("Notes.md").exists() && !lecture.contains("Keys are unique."),
+                "{agent:?} can't write the sources"
+            );
+            let built = map().await.unwrap();
+            let steps = built["steps"].as_array().unwrap();
+            assert!(steps.len() >= 2, "{agent:?} wrote a map: {built}");
+            assert!(
+                steps.iter().any(|step| step["id"] == built["current"]),
+                "{agent:?} marked the current step: {built}"
+            );
         }
     }
 
@@ -520,15 +719,21 @@ Why?
             agent: Agent::ClaudeCode,
             model: "haiku".into(),
         };
+        let keys = idea_of(&library, &request("Keys")).await.unwrap().unwrap();
         assert_eq!(
-            material(&library, &request("Keys")).await.unwrap(),
+            material(&library, "db", &keys).await,
             "\n# What it's taught from\n\n\
              The sources in the knowledge base it was built from: Lecture 2; Mock exam\n\
              \n# Practice exam questions on it\n\n\
              Prepare the learner for exactly these, and ask your own questions in the same format.\n\
              \n## Question 1 (single choice; from Mock exam)\n\nWhich is a key?\n- A\n- B\n"
         );
-        assert_eq!(material(&library, &request("Joins")).await.unwrap(), "");
+        let joins = idea_of(&library, &request("Joins")).await.unwrap().unwrap();
+        assert_eq!(material(&library, "db", &joins).await, "");
+        assert_eq!(
+            idea_of(&library, &request("Practice exam 1")).await,
+            Ok(None)
+        );
     }
 
     #[test]

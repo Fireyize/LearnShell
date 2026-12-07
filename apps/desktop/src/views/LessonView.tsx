@@ -5,6 +5,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ChatBar, chatHotkey } from "../components/ChatBar";
+import { LessonMap, useMapToggle } from "../components/LessonMap";
 import { useLibrary } from "../data/library";
 import type { Project } from "../data/sample";
 import { useAgentChoice } from "../lib/agentChoice";
@@ -28,6 +29,8 @@ const STICK_PX = 80;
 export function LessonView({ lesson }: LessonViewProps) {
   const project = useLibrary().projectById(lesson.project);
   const buildsOn = useMemo(() => prerequisites(project, lesson.title), [project, lesson.title]);
+  const idea = project?.ideas.find((candidate) => candidate.label === lesson.title);
+  const [mapOpen, setMapOpen] = useMapToggle(idea !== undefined);
   const { messages, reply, error, chat, send, open: openEarlier, start } = useLesson(
     lesson.project,
     lesson.title,
@@ -134,11 +137,22 @@ export function LessonView({ lesson }: LessonViewProps) {
         : "Ask anything about this";
 
   return (
-    <section className="fixed inset-0 z-10 flex animate-fade flex-col bg-bg">
-      <div className="flex items-center justify-between px-5 py-3 text-xs text-faint">
+    <section className="fixed inset-0 z-10 flex animate-fade flex-col overflow-hidden bg-bg">
+      {/* A fixed height, so the map slides in right under it. */}
+      <div className="flex h-10 shrink-0 items-center justify-between px-5 text-xs text-faint">
         <span>{project ? `${project.name} · ${lesson.title}` : lesson.title}</span>
-        <span>
-          <kbd>Esc</kbd> to leave
+        <span className="flex items-center gap-4">
+          {idea && (
+            <button
+              onClick={() => setMapOpen((value) => !value)}
+              className={`transition-colors hover:text-text ${mapOpen ? "text-text" : ""}`}
+            >
+              Map <kbd>N</kbd>
+            </button>
+          )}
+          <span>
+            <kbd>Esc</kbd> to leave
+          </span>
         </span>
       </div>
 
@@ -235,6 +249,7 @@ export function LessonView({ lesson }: LessonViewProps) {
           </span>
         </div>
       </div>
+      {idea && <LessonMap project={lesson.project} idea={idea.id} open={mapOpen} />}
     </section>
   );
 }

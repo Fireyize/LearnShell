@@ -2,6 +2,7 @@ import { Chat } from "../components/Chat";
 import { ExamFacts } from "../components/ExamFacts";
 import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
+import { IdeaView } from "../components/IdeaView";
 import { SourceView } from "../components/SourceView";
 import { useEffect } from "react";
 import { Icon } from "../icons/Icon";
@@ -17,17 +18,39 @@ import type { OpenLesson } from "../view";
 
 interface ProjectViewProps {
   project: Project;
-  /** The source open in place of the graph, if any. */
+  /** The id of the idea open in place of the graph, if any. */
+  idea?: string;
+  /** The source open in place of the graph or the idea, if any. */
   source?: string;
   /** Words to mark in that source. */
   find?: string;
+  /** Whether a lesson covers the page. */
+  covered: boolean;
+  onOpenIdea: (idea: string) => void;
+  /** Back to the graph. */
+  onCloseIdea: () => void;
   onOpenSource: (source: string, find?: string) => void;
-  /** Back to the graph; `gone` when the source was deleted, so history doesn't lead back to it. */
+  /**
+   * Back to the idea or the graph under the source; `gone` when the source was deleted, so history
+   * doesn't lead back to it.
+   */
   onCloseSource: (gone: boolean) => void;
   onOpenLesson: (lesson: OpenLesson) => void;
 }
 
-export function ProjectView({ project, source, find, onOpenSource, onCloseSource, onOpenLesson }: ProjectViewProps) {
+export function ProjectView({
+  project,
+  idea: ideaId,
+  source,
+  find,
+  covered,
+  onOpenIdea,
+  onCloseIdea,
+  onOpenSource,
+  onCloseSource,
+  onOpenLesson,
+}: ProjectViewProps) {
+  const idea = project.ideas.find((candidate) => candidate.id === ideaId);
   const { sources, adding, problem } = useSources(project.id);
   const dragging = useFileDrop("sources", (paths) => void addFiles(project.id, paths));
   usePasteSources(project.id);
@@ -67,14 +90,26 @@ export function ProjectView({ project, source, find, onOpenSource, onCloseSource
               project={project.id}
               id={source}
               find={find}
+              back={idea?.label}
               onClose={() => onCloseSource(false)}
               onDeleted={() => onCloseSource(true)}
+            />
+          ) : idea ? (
+            <IdeaView
+              key={idea.id}
+              project={project.id}
+              idea={idea}
+              sources={sources}
+              active={!covered}
+              onClose={onCloseIdea}
+              onOpenSource={onOpenSource}
+              onOpenLesson={onOpenLesson}
             />
           ) : (
             <IdeaGraph
               project={project}
               sources={sources}
-              onOpenIdea={(idea) => onOpenLesson({ project: project.id, title: idea.label })}
+              onOpenIdea={(opened) => onOpenIdea(opened.id)}
               onOpenSource={onOpenSource}
             />
           )}

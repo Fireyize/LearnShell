@@ -15,8 +15,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 use super::{optional, required};
 use crate::error::ApiError;
 
-const ID_MAX: usize = 100;
-const TITLE_MAX: usize = 200;
+pub(super) const ID_MAX: usize = 100;
+pub(super) const TITLE_MAX: usize = 200;
 const ICON_MAX: usize = 64;
 /// More ideas than a course has, few enough to check in one go.
 const IDEAS_MAX: usize = 1_000;
@@ -97,17 +97,7 @@ impl GraphInput {
                     "the idea id {id} is there twice"
                 )));
             }
-            let state = idea
-                .state
-                .map(|state| {
-                    let state = optional("idea state", &state, ID_MAX)?;
-                    if STATES.contains(&state.as_str()) {
-                        Ok(state)
-                    } else {
-                        Err(ApiError::invalid("idea state must be new, fading or solid"))
-                    }
-                })
-                .transpose()?;
+            let state = checked_state("idea", idea.state)?;
             if idea.questions.len() > QUESTIONS_MAX {
                 return Err(ApiError::invalid(format!(
                     "an idea takes at most {QUESTIONS_MAX} questions"
@@ -146,29 +136,13 @@ impl GraphInput {
             });
         }
         for idea in &mut ideas {
-            let mut seen = HashSet::new();
-            let mut builds_on = Vec::new();
-            for other in &idea.builds_on {
-                let other = other.trim();
-                if other == idea.id {
-                    return Err(ApiError::invalid(format!(
-                        "the idea {} can't build on itself",
-                        idea.id
-                    )));
-                }
-                if !ids.contains(other) {
-                    return Err(ApiError::invalid(format!(
-                        "the idea {} builds on {other}, which isn't in the graph",
-                        idea.id
-                    )));
-                }
-                if seen.insert(other) {
-                    builds_on.push(other.to_owned());
-                }
-            }
-            idea.builds_on = builds_on;
+            idea.builds_on = checked_links(("idea", "graph"), &idea.id, &idea.builds_on, &ids)?;
         }
-        if let Some(idea) = in_a_circle(&ideas) {
+        let links: Vec<(&str, &[String])> = ideas
+            .iter()
+            .map(|idea| (idea.id.as_str(), idea.builds_on.as_slice()))
+            .collect();
+        if let Some(idea) = in_a_circle(&links) {
             return Err(ApiError::invalid(format!(
                 "the idea {idea} ends up building on itself"
             )));
@@ -186,18 +160,60 @@ impl GraphInput {
     }
 }
 
-/// An idea that builds on itself through other ideas, if there is one.
-fn in_a_circle(ideas: &[Idea]) -> Option<&str> {
-    let builds_on: HashMap<&str, &[String]> = ideas
-        .iter()
-        .map(|idea| (idea.id.as_str(), idea.builds_on.as_slice()))
-        .collect();
-    // Peels off ideas whose prerequisites are all peeled off already; what's left sits in a circle.
+/// A state given for an idea or a step: `new`, `fading` or `solid`, or `None` to keep what's known.
+pub(super) fn checked_state(what: &str, state: Option<String>) -> Result<Option<String>, ApiError> {
+    state
+        .map(|state| {
+            let state = optional(&format!("{what} state"), &state, ID_MAX)?;
+            if STATES.contains(&state.as_str()) {
+                Ok(state)
+            } else {
+                Err(ApiError::invalid(format!(
+                    "{what} state must be new, fading or solid"
+                )))
+            }
+        })
+        .transpose()
+}
+
+/// What `id` builds on, trimmed and without doubles. Refuses `id` itself and anything that isn't
+/// one of `ids`. The first pair names a node and the whole, like ("idea", "graph").
+pub(super) fn checked_links(
+    (what, whole): (&str, &str),
+    id: &str,
+    builds_on: &[String],
+    ids: &HashSet<String>,
+) -> Result<Vec<String>, ApiError> {
+    let mut kept: Vec<String> = Vec::new();
+    for other in builds_on {
+        let other = other.trim();
+        if other == id {
+            return Err(ApiError::invalid(format!(
+                "the {what} {id} can't build on itself"
+            )));
+        }
+        if !ids.contains(other) {
+            return Err(ApiError::invalid(format!(
+                "the {what} {id} builds on {other}, which isn't in the {whole}"
+            )));
+        }
+        if !kept.iter().any(|known| known == other) {
+            kept.push(other.to_owned());
+        }
+    }
+    Ok(kept)
+}
+
+/// A node that builds on itself through others, if there is one. Each node comes with what it
+/// builds on.
+pub(super) fn in_a_circle<'a>(nodes: &[(&'a str, &'a [String])]) -> Option<&'a str> {
+    let builds_on: HashMap<&str, &[String]> = nodes.iter().copied().collect();
+    // Peels off nodes whose prerequisites are all peeled off already; what's left sits in a circle.
     let mut done = HashSet::new();
     loop {
-        let ready: Vec<&str> = ideas
+        let ready: Vec<&str> = nodes
             .iter()
-            .map(|idea| idea.id.as_str())
+            .map(|(id, _)| *id)
             .filter(|id| !done.contains(id))
             .filter(|id| {
                 builds_on[id]
@@ -210,9 +226,9 @@ fn in_a_circle(ideas: &[Idea]) -> Option<&str> {
         }
         done.extend(ready);
     }
-    ideas
+    nodes
         .iter()
-        .map(|idea| idea.id.as_str())
+        .map(|(id, _)| *id)
         .find(|id| !done.contains(id))
 }
 

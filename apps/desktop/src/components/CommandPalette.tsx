@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useLibrary } from "../data/library";
-import type { OpenLesson, View } from "../view";
+import type { View } from "../view";
 
-type Hit = { label: string; detail: string } & ({ view: View } | { lesson: OpenLesson });
+type Hit = { label: string; detail: string; view: View };
 
 const SCREENS: Hit[] = [
   { label: "Plan", detail: "", view: { kind: "plan" } },
@@ -14,12 +14,11 @@ const MAX_HITS = 8;
 
 interface CommandPaletteProps {
   onNavigate: (view: View) => void;
-  onOpenLesson: (lesson: OpenLesson) => void;
   onClose: () => void;
 }
 
-/** Ctrl+K: type to jump to any screen, project or lesson. */
-export function CommandPalette({ onNavigate, onOpenLesson, onClose }: CommandPaletteProps) {
+/** Ctrl+K: type to jump to any screen, project or idea. */
+export function CommandPalette({ onNavigate, onClose }: CommandPaletteProps) {
   const { projects } = useLibrary();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -27,15 +26,16 @@ export function CommandPalette({ onNavigate, onOpenLesson, onClose }: CommandPal
     ...SCREENS,
     ...projects.map((project): Hit => ({ label: project.name, detail: project.category, view: { kind: "project", id: project.id } })),
     ...projects.flatMap((project) =>
-      project.ideas.map((idea): Hit => ({ label: idea.label, detail: project.name, lesson: { project: project.id, title: idea.label } })),
+      project.ideas.map(
+        (idea): Hit => ({ label: idea.label, detail: project.name, view: { kind: "project", id: project.id, idea: idea.id } }),
+      ),
     ),
   ].filter((hit) => hit.label.toLowerCase().includes(query.toLowerCase())).slice(0, MAX_HITS);
 
   const choose = (hit: Hit | undefined) => {
     if (!hit) return;
     onClose();
-    if ("view" in hit) onNavigate(hit.view);
-    else onOpenLesson(hit.lesson);
+    onNavigate(hit.view);
   };
 
   return (
