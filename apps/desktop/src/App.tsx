@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { useLibrary } from "./data/library";
-import { stepBack, stepForward, visit, type History, type OpenLesson, type View } from "./view";
+import { sameScreen, stepBack, stepForward, visit, type History, type OpenLesson, type Place, type View } from "./view";
 import { ChatView } from "./views/ChatView";
 import { LessonView } from "./views/LessonView";
 import { PlanView } from "./views/PlanView";
@@ -67,9 +67,14 @@ export function App() {
   }, [paletteOpen, lesson, back]);
 
   // Fade the screen in whenever it comes into view, including on back and forward and when a lesson closes.
+  // Opening or closing a source only swaps the middle of the project page, so that doesn't fade.
   const main = useRef<HTMLElement>(null);
+  const shown = useRef<Place | null>(null);
   useEffect(() => {
+    const previous = shown.current;
+    shown.current = nav.current;
     if (nav.current.lesson || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (previous && !previous.lesson && sameScreen(previous.view, nav.current.view)) return;
     main.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
   }, [nav.current]);
 

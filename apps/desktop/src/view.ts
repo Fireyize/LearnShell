@@ -23,6 +23,12 @@ export function sameView(a: View, b: View): boolean {
   return a.id === b.id && a.source === b.source && a.find === b.find;
 }
 
+/** The same screen, whatever the project page shows in place of its graph. */
+export function sameScreen(a: View, b: View): boolean {
+  if (a.kind !== "project" || b.kind !== "project") return a.kind === b.kind;
+  return a.id === b.id;
+}
+
 /** Where the learner is: a screen, with a lesson open over it or not. */
 export interface Place {
   view: View;

@@ -6,6 +6,7 @@ import { SourceView } from "../components/SourceView";
 import { useEffect } from "react";
 import { Icon } from "../icons/Icon";
 import type { Project } from "../data/sample";
+import { tint } from "../lib/color";
 import { pasteAttachment, type Source } from "../lib/commands";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
 import { SOURCE_ICON } from "../lib/sourceKinds";
@@ -36,7 +37,11 @@ export function ProjectView({ project, source, find, onOpenSource, onCloseSource
   return (
     <div className="flex h-full">
       <div data-drop="sources" className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex items-start gap-3 px-8 pt-7 pb-2">
+        {/* A faint card in the project's colour sets the header apart from the graph or source below. */}
+        <header
+          className="mx-4 mt-4 mb-2 flex items-start gap-3 rounded-xl px-4 py-4"
+          style={{ background: tint(project.color, 8) }}
+        >
           <Icon name={project.icon} className="mt-1 size-5 shrink-0" color={project.color} />
           <div className="min-w-0">
             <h1 className="text-xl font-semibold tracking-tight">{project.name}</h1>

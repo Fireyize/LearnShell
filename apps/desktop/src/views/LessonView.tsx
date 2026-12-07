@@ -193,7 +193,7 @@ export function LessonView({ lesson }: LessonViewProps) {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 submit();
               }
@@ -229,7 +229,7 @@ export function LessonView({ lesson }: LessonViewProps) {
             </span>
           )}
           <span>
-            <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
+            <kbd>Enter</kbd> to send
           </span>
         </div>
       </div>

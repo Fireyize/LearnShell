@@ -140,7 +140,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
               );
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 submit();
               }
@@ -165,7 +165,7 @@ export function Chat({ project, placeholder, compact = false }: ChatProps) {
           >
             {!compact && (
               <span className="mr-3">
-                <kbd>Ctrl</kbd> <kbd>Enter</kbd> to send
+                <kbd>Enter</kbd> to send
               </span>
             )}
           </ChatBar>
