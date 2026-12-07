@@ -6,6 +6,7 @@ mod graphs;
 mod import;
 mod messages;
 mod projects;
+mod sources;
 
 use axum::Router;
 use sqlx::SqlitePool;
@@ -18,6 +19,7 @@ pub fn router() -> Router<SqlitePool> {
         .merge(categories::router())
         .merge(projects::router())
         .merge(graphs::router())
+        .merge(sources::router())
         .merge(messages::router())
         .merge(import::router())
         .merge(device::router())

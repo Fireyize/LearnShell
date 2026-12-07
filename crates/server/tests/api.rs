@@ -954,3 +954,152 @@ async fn import_keeps_each_chat_apart() {
     let (_, shown) = call(&app, "GET", "/api/messages?project=ml", None, None).await;
     assert_eq!(shown[0]["id"], "m2");
 }
+
+#[tokio::test]
+async fn a_project_keeps_its_sources_in_order() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let add = |title: &str, kind: &str, text: String| json!({ "title": title, "kind": kind, "origin": format!("{title}.pdf"), "text": text });
+    let mut ids = Vec::new();
+    for (title, kind) in [
+        ("Lecture 1", "pdf"),
+        ("Lecture 2", "slides"),
+        ("Notes", "notes"),
+    ] {
+        let (status, source) = call(
+            &app,
+            "POST",
+            "/api/projects/ml/sources",
+            None,
+            Some(add(title, kind, format!("The text of {title}."))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        ids.push(source["id"].as_str().unwrap().to_owned());
+    }
+    let (_, list) = call(&app, "GET", "/api/projects/ml/sources", None, None).await;
+    assert_eq!(list[1]["title"], "Lecture 2");
+    assert_eq!(list[1]["chars"], 22);
+    assert!(
+        list[1].get("text").is_none(),
+        "the list leaves the text out"
+    );
+
+    let uri = format!("/api/projects/ml/sources/{}", ids[2]);
+    let (status, changed) = call(
+        &app,
+        "PUT",
+        &uri,
+        None,
+        Some(add("Summary", "notes", "Short.".into())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["text"], "Short.");
+    let (_, read) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(read["title"], "Summary");
+
+    let order = json!({ "ids": [ids[2], ids[0], ids[1]] });
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/api/projects/ml/sources/order",
+        None,
+        Some(order),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = call(&app, "GET", "/api/projects/ml/sources", None, None).await;
+    let titles: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Summary", "Lecture 1", "Lecture 2"]);
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/api/projects/ml/sources/order",
+        None,
+        Some(json!({ "ids": [ids[0]] })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an order names every source"
+    );
+
+    let (status, _) = call(&app, "DELETE", &uri, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, "GET", &uri, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, other) = call(&app, "GET", "/api/projects/la/sources", None, None).await;
+    assert_eq!(other, json!([]), "each project has its own");
+
+    call(&app, "DELETE", "/api/projects/ml", None, None).await;
+    let (status, _) = call(&app, "GET", "/api/projects/ml/sources", None, None).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the sources go with their project"
+    );
+}
+
+#[tokio::test]
+async fn a_source_must_make_sense_and_may_be_long() {
+    let (app, _dir) = server(None).await;
+    two_projects(&app).await;
+    let add = |title: &str, kind: &str, text: String| json!({ "title": title, "kind": kind, "origin": format!("{title}.pdf"), "text": text });
+    for bad in [
+        add("", "pdf", String::new()),
+        add("X", "book", String::new()),
+    ] {
+        let (status, _) = call(&app, "POST", "/api/projects/ml/sources", None, Some(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/projects/nope/sources",
+        None,
+        Some(add("X", "pdf", String::new())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let big = "x".repeat(3_000_000);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/projects/ml/sources",
+        None,
+        Some(add("Book", "pdf", big)),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "a long text fits in one request"
+    );
+}
+
+#[tokio::test]
+async fn import_brings_the_sources_along() {
+    let (app, _dir) = server(None).await;
+    let mut ml = project(&json!("c1"));
+    ml["id"] = json!("ml");
+    let source = json!({ "id": "s1", "projectId": "ml", "title": "Lecture 1", "kind": "pdf",
+        "origin": "l1.pdf", "text": "Hi", "position": 4,
+        "createdAt": "2026-12-01T10:00:00.000Z", "updatedAt": "2026-12-02T10:00:00.000Z" });
+    let library = json!({
+        "categories": [{ "id": "c1", "name": "University" }],
+        "projects": [ml],
+        "sources": [source]
+    });
+    let (status, _) = call(&app, "POST", "/api/import", None, Some(library)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, read) = call(&app, "GET", "/api/projects/ml/sources/s1", None, None).await;
+    assert_eq!(read["text"], "Hi");
+    assert_eq!(read["updatedAt"], "2026-12-02T10:00:00.000Z");
+}

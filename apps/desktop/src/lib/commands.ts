@@ -179,6 +179,44 @@ export function sendChat(
   return invoke("chat_send", { project, chat, text, files, agent, model, onText: channel });
 }
 
+export type SourceKind = "pdf" | "slides" | "document" | "image" | "video" | "web" | "notes";
+
+/** One source in a project's knowledge base, without its text. */
+export interface Source {
+  id: string;
+  projectId: string;
+  title: string;
+  kind: SourceKind;
+  /** The file it came from, or its web address. */
+  origin: string;
+  /** How long its text is. */
+  chars: number;
+}
+
+/** A project's knowledge base, in the order it's best learned in. */
+export function sourceList(project: string): Promise<Source[]> {
+  return api("GET", `/projects/${encodeURIComponent(project)}/sources`);
+}
+
+export function deleteSource(project: string, id: string): Promise<void> {
+  return api("DELETE", `/projects/${encodeURIComponent(project)}/sources/${encodeURIComponent(id)}`);
+}
+
+/** Adds files to a project's knowledge base; resolves to how many were added and why others weren't. */
+export function addSourceFiles(project: string, paths: string[]): Promise<{ added: number; problems: string[] }> {
+  return invoke("sources_add_files", { project, paths });
+}
+
+/** Adds a web page or a video to a project's knowledge base. */
+export function addSourceLink(project: string, url: string): Promise<Source> {
+  return invoke("sources_add_link", { project, url });
+}
+
+/** Adds pasted text to a project's knowledge base. */
+export function addSourceText(project: string, text: string): Promise<Source> {
+  return invoke("sources_add_text", { project, text });
+}
+
 /** Sends a request to the LearnShell API, wherever the data lives. `path` is below `/api`, like `/projects`. */
 export function api<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   return invoke("api", { method, path, body: body ?? null });

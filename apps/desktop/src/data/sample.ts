@@ -11,13 +11,6 @@ export interface Idea {
   state: IdeaState;
 }
 
-export type SourceKind = "pdf" | "slides" | "transcript" | "notes";
-
-export interface Source {
-  kind: SourceKind;
-  name: string;
-}
-
 /** What the learner needs to know about an exam; the format decides how to prepare. */
 export interface Exam {
   /** Days from today. */
@@ -42,7 +35,6 @@ export interface Project {
   edges: [string, string][];
   /** The idea the learner is working on now. */
   current: string | null;
-  sources: Source[];
 }
 
 export type SessionKind = "Learn" | "Review" | "Practice exam";
@@ -95,12 +87,6 @@ export const PROJECTS: Project[] = [
       ["sgd", "training"],
       ["lr", "training"],
     ],
-    sources: [
-      { kind: "pdf", name: "Lecture 07 – Optimisation.pdf" },
-      { kind: "notes", name: "Professor notes, weeks 1–6.pdf" },
-      { kind: "slides", name: "Backpropagation.pptx" },
-      { kind: "transcript", name: "Lecture 08 video transcript.txt" },
-    ],
   },
   {
     id: "la",
@@ -124,7 +110,6 @@ export const PROJECTS: Project[] = [
       ["linmaps", "eigen"],
       ["det", "eigen"],
     ],
-    sources: [{ kind: "pdf", name: "Script, chapter 4.pdf" }],
   },
   {
     id: "st",
@@ -146,7 +131,6 @@ export const PROJECTS: Project[] = [
       ["sampling", "tests"],
       ["pvalues", "tests"],
     ],
-    sources: [{ kind: "pdf", name: "Exercise sheet 9.pdf" }],
   },
   {
     id: "db",
@@ -168,7 +152,6 @@ export const PROJECTS: Project[] = [
       ["joins", "queryopt"],
       ["indexes", "queryopt"],
     ],
-    sources: [],
   },
   {
     id: "os",
@@ -189,7 +172,6 @@ export const PROJECTS: Project[] = [
       ["ctx", "sched"],
       ["processes", "sched"],
     ],
-    sources: [],
   },
   {
     id: "rs",
@@ -211,7 +193,6 @@ export const PROJECTS: Project[] = [
       ["borrowing", "lifetimes"],
       ["borrowing", "async"],
     ],
-    sources: [{ kind: "notes", name: "The Rust Book, chapter 4.md" }],
   },
 ];
 

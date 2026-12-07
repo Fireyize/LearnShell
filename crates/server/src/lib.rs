@@ -9,9 +9,12 @@ pub mod pairing;
 
 use std::sync::Arc;
 
-use axum::{Json, Router, middleware, response::Html, routing::get};
+use axum::{Json, Router, extract::DefaultBodyLimit, middleware, response::Html, routing::get};
 use serde::Serialize;
 use sqlx::SqlitePool;
+
+/// Room for a whole library, or a textbook's text in one source.
+const BODY_MAX: usize = 64 * 1024 * 1024;
 
 /// Builds the HTTP router. `/` shows a browser how to connect the app, `/health` is open so
 /// monitors can reach it, and `/pair` so a new device can trade `pairing_code` for its own key.
@@ -29,6 +32,7 @@ pub fn app(
     let api = api::router()
         .with_state(db)
         .merge(pairing.keyed_router())
+        .layer(DefaultBodyLimit::max(BODY_MAX))
         .layer(middleware::from_fn_with_state(keys, auth::require_key));
     Router::new()
         .route("/", get(home))

@@ -1,6 +1,7 @@
 //! The LearnShell desktop app: the window, and the commands its screens call.
 
 mod chat;
+mod knowledge;
 mod lesson;
 mod library;
 mod update;
@@ -8,6 +9,7 @@ mod update;
 use std::{path::PathBuf, time::SystemTime};
 
 use chat::{Folders, Sent};
+use knowledge::Locks;
 use learnshell_agents::{Agent, AgentStatus, Model, usage::Week};
 use library::{Library, Status};
 use serde::Serialize;
@@ -80,6 +82,7 @@ async fn agent_week(agent: Agent) -> Result<Option<Week>, String> {
 async fn chat_send(
     library: State<'_, Library>,
     folders: State<'_, Folders>,
+    locks: State<'_, Locks>,
     project: Option<String>,
     chat: Option<String>,
     text: String,
@@ -96,7 +99,7 @@ async fn chat_send(
         model,
         files,
     };
-    chat::send(&library, &folders, message, |text| {
+    chat::send(&library, &folders, &locks, message, |text| {
         let _ = on_text.send(text.to_owned());
     })
     .await
@@ -121,6 +124,7 @@ async fn lesson_messages(
 async fn lesson_send(
     library: State<'_, Library>,
     folders: State<'_, Folders>,
+    locks: State<'_, Locks>,
     project: String,
     lesson: String,
     builds_on: Vec<lesson::Prerequisite>,
@@ -137,10 +141,48 @@ async fn lesson_send(
         agent,
         model,
     };
-    lesson::send(&library, &folders, request, |text| {
+    lesson::send(&library, &folders, &locks, request, |text| {
         let _ = on_text.send(text.to_owned());
     })
     .await
+}
+
+/// Adds files to a project's knowledge base, in the order given.
+#[tauri::command]
+async fn sources_add_files(
+    library: State<'_, Library>,
+    folders: State<'_, Folders>,
+    locks: State<'_, Locks>,
+    project: String,
+    paths: Vec<PathBuf>,
+) -> Result<knowledge::Added, String> {
+    let _guard = locks.of(&project).lock_owned().await;
+    let folder = chat::chat_folder(&folders.chats, Some(&project));
+    knowledge::add_files(&library, &folder, &project, paths).await
+}
+
+/// Adds a web page or a video to a project's knowledge base.
+#[tauri::command]
+async fn sources_add_link(
+    library: State<'_, Library>,
+    locks: State<'_, Locks>,
+    project: String,
+    url: String,
+) -> Result<Value, String> {
+    let _guard = locks.of(&project).lock_owned().await;
+    knowledge::add_link(&library, library.http(), &project, &url).await
+}
+
+/// Adds pasted text to a project's knowledge base.
+#[tauri::command]
+async fn sources_add_text(
+    library: State<'_, Library>,
+    locks: State<'_, Locks>,
+    project: String,
+    text: String,
+) -> Result<Value, String> {
+    let _guard = locks.of(&project).lock_owned().await;
+    knowledge::add_text(&library, &project, &text).await
 }
 
 /// A file to attach, checked before it's sent.
@@ -269,6 +311,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Pending::default())
+        .manage(Locks::default())
         .setup(|app| {
             let app_dir = app.path().app_data_dir()?;
             let library = tauri::async_runtime::block_on(Library::open(&app_dir))?;
@@ -293,6 +336,9 @@ pub fn run() {
             chat_send,
             lesson_messages,
             lesson_send,
+            sources_add_files,
+            sources_add_link,
+            sources_add_text,
             check_attachments,
             paste_attachment,
             api,

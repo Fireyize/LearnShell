@@ -13,6 +13,8 @@ All notable changes to LearnShell are listed here. The project follows [Semantic
 - Start a new chat with the pencil button or Ctrl+N; the old one stays. The clock button or Ctrl+H lists the earlier chats to go back to. The server needs this version for it.
 - Under the chat box: how many tokens each message in this chat sends along, and how much of this week's Claude Code or Codex limit is used.
 - Settings shows the connected server's version.
+- Each project has a real knowledge base. Drop files anywhere on the project page, or paste a web address or text with Ctrl+V, and they become its sources: PDFs, slides, Word files, images, web pages and notes. A YouTube link brings only the video's title; paste its transcript to add that. Hover a source to remove it. The server needs this version for it.
+- The project chat keeps the knowledge base: it can research the web, add sources in its own words, and rewrite, remove or reorder them when you ask. Lessons teach from the knowledge base.
 
 ## [0.1.0] - 2026-12-06
 

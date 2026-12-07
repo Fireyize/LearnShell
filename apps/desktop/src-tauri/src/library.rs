@@ -255,7 +255,7 @@ impl Library {
         Ok(())
     }
 
-    /// Moves every category, project, idea graph, chat and lesson on this computer to the connected
+    /// Moves every category, project, idea graph, source, chat and lesson on this computer to the connected
     /// server, then removes them here. Returns how many projects moved.
     pub async fn move_to_server(&self) -> Result<usize, String> {
         let server = self.server().ok_or("connect a server first")?;
@@ -297,9 +297,24 @@ impl Library {
         if !graphs.is_empty() {
             self.remote(&server, Method::GET, "/graphs", None).await?;
         }
+        let mut sources = Vec::new();
+        for project in &projects {
+            let path = format!("{}/texts", crate::knowledge::sources_path(id(project)?));
+            sources.extend(self.local_list(&path).await?);
+        }
+        if let Some(source) = sources.first() {
+            // The project isn't on the server yet, so its own "not found" is fine here.
+            let project = source["projectId"].as_str().unwrap_or_default();
+            let path = crate::knowledge::sources_path(project);
+            if let Err(error) = self.remote(&server, Method::GET, &path, None).await
+                && error == UPDATE_SERVER
+            {
+                return Err(error);
+            }
+        }
         let library = json!({
-            "categories": categories, "projects": projects, "graphs": graphs, "chats": chats,
-            "messages": messages
+            "categories": categories, "projects": projects, "graphs": graphs, "sources": sources,
+            "chats": chats, "messages": messages
         });
         self.remote(&server, Method::POST, "/import", Some(&library))
             .await?;
@@ -320,6 +335,11 @@ impl Library {
             .await?;
         }
         Ok(projects.len())
+    }
+
+    /// The web client, for fetching pages.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
     }
 
     fn server(&self) -> Option<Server> {
@@ -437,6 +457,9 @@ fn is_pairing_code(text: &str) -> bool {
 }
 
 /// Turns a response into its JSON, or into an error message a person can act on.
+/// What a server too old for a request says.
+const UPDATE_SERVER: &str = "the server doesn't know this yet. Update it to the newest version";
+
 fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
     if (200..300).contains(&status) {
         if bytes.is_empty() {
@@ -450,7 +473,7 @@ fn answer(status: u16, bytes: &[u8]) -> Result<Value, String> {
     }
     // The server's own "not found" comes with a message; a bare 404 means it lacks the route.
     if status == 404 && bytes.is_empty() {
-        return Err("the server doesn't know this yet. Update it to the newest version".into());
+        return Err(UPDATE_SERVER.into());
     }
     let message = serde_json::from_slice::<Value>(bytes)
         .ok()
@@ -548,6 +571,12 @@ mod tests {
             .request("PUT", "/projects/ml/graph", Some(&graph))
             .await
             .unwrap();
+        let source = json!({ "title": "Lecture 1", "kind": "slides", "origin": "Lecture 1.pptx",
+                             "text": "Gradients." });
+        library
+            .request("POST", "/projects/ml/sources", Some(&source))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -611,6 +640,14 @@ mod tests {
         assert_eq!(graphs[0]["current"], "gd", "the idea graph moved too");
         assert_eq!(graphs[0]["ideas"][0]["state"], "solid");
         assert_eq!(graphs[0]["ideas"][1]["buildsOn"], json!(["gradient"]));
+        let sources = library
+            .request("GET", "/projects/ml/sources/texts", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            sources[0]["text"], "Gradients.",
+            "the knowledge base moved too"
+        );
         let general = library.request("GET", "/messages", None).await.unwrap();
         assert_eq!(general[0]["text"], "Hi");
         assert_eq!(

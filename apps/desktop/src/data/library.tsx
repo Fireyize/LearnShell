@@ -1,6 +1,6 @@
 // The learner's categories and projects with their idea graphs, loaded from wherever the data
-// lives: this computer or the connected server. Sources and sessions aren't stored yet, so they
-// still come from the sample data, matched by project id.
+// lives: this computer or the connected server. Sessions aren't stored yet, so they still come
+// from the sample data, matched by project id.
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { isIconName } from "../icons/Icon";
 import { api, seedLocal } from "../lib/commands";
@@ -155,7 +155,6 @@ function toProject(stored: StoredProject, category: string, graph: StoredGraph |
     ideas,
     edges,
     current: graph ? graph.current : (sample?.current ?? null),
-    sources: sample?.sources ?? [],
   };
 }
 

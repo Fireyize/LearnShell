@@ -12,6 +12,7 @@ use super::{
     messages::{self, Chat, Message},
     projects::{self, Project},
     required,
+    sources::{self, Source},
 };
 use crate::error::{ApiError, is_unique_violation};
 
@@ -26,6 +27,10 @@ struct Library {
     /// imports.
     #[serde(default)]
     graphs: Vec<Graph>,
+    /// The projects' knowledge bases. Optional, so a library from before sources were stored
+    /// still imports.
+    #[serde(default)]
+    sources: Vec<Source>,
     /// The chats the messages belong to. Optional, so a library from before there were several
     /// chats still imports: its messages go to the chat in use.
     #[serde(default)]
@@ -45,7 +50,7 @@ pub fn router() -> Router<SqlitePool> {
     Router::new().route("/import", post(import))
 }
 
-/// Adds every category, project, graph, chat and message in one transaction: all of it or nothing. A category whose name
+/// Adds every category, project, graph, source, chat and message in one transaction: all of it or nothing. A category whose name
 /// already exists here is joined with that one, and new categories go to the end in the given order.
 /// A project or message id that already exists here stops the import with 409.
 async fn import(
@@ -96,6 +101,15 @@ async fn import(
             .await
             .map_err(|error| match error {
                 ApiError::NotFound => ApiError::invalid("a graph names a project that isn't there"),
+                other => other,
+            })?;
+    }
+
+    for source in library.sources {
+        sources::import(&mut tx, source)
+            .await
+            .map_err(|error| match error {
+                ApiError::Database(error) => already_here(error),
                 other => other,
             })?;
     }

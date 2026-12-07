@@ -20,7 +20,10 @@ use learnshell_agents::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::library::Library;
+use crate::{
+    knowledge::{self, Locks},
+    library::Library,
+};
 
 /// What the agents are told, in files the owner can edit. The app text comes after the chat's role.
 pub(crate) const APP: &str = include_str!("../prompts/app.md");
@@ -79,6 +82,7 @@ impl Sent {
 pub async fn send(
     library: &Library,
     folders: &Folders,
+    locks: &Locks,
     message: Message,
     on_text: impl FnMut(&str),
 ) -> Result<Sent, String> {
@@ -114,10 +118,24 @@ pub async fn send(
         )
         .await?;
     let instructions = instructions(library, message.project.as_deref()).await?;
+    // A project chat's agent may change the knowledge base, so nothing else lays it out meanwhile.
+    let lock = message.project.as_deref().map(|project| locks.of(project));
+    let _guard = match &lock {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
+    };
+    let shelf = match message.project.as_deref() {
+        Some(project) => knowledge::lay_out(library, &folder, project).await,
+        None => None,
+    };
+    let context = notes([
+        shelf.as_ref().map(|shelf| knowledge::note(shelf, true)),
+        files_note(&folder, &names),
+    ]);
     let prompt = prompt(
         earlier.as_array().map_or(&[], Vec::as_slice),
         &message.text,
-        files_note(&folder, &names).as_deref(),
+        context.as_deref(),
     );
     let images: Vec<PathBuf> = attached
         .iter()
@@ -132,10 +150,27 @@ pub async fn send(
             prompt: &prompt,
             folder: &folder,
             images: &images,
+            research: message.project.is_some(),
         },
         on_text,
     )
-    .await?;
+    .await;
+    // What the agent changed is taken in even when its answer failed halfway.
+    let kept = match (message.project.as_deref(), shelf) {
+        (Some(project), Some(shelf)) => knowledge::take_back(library, &folder, project, shelf)
+            .await
+            .map(|_| ()),
+        _ => Ok(()),
+    };
+    let mut reply = reply?;
+    if let Err(error) = kept {
+        let _ = write!(
+            reply.text,
+            "
+
+*LearnShell couldn't save the changes to the knowledge base: {error}*"
+        );
+    }
     // The answer goes to the chat the question went to, even if the learner started another since.
     let answer = json!({
         "projectId": message.project,
@@ -236,7 +271,7 @@ fn attach(folder: &Path, files: &[PathBuf]) -> Result<Vec<(String, Kind)>, Strin
 }
 
 /// `name`, or `name (2)` and so on if the folder has a file by that name already.
-fn free_name(folder: &Path, name: &str) -> String {
+pub(crate) fn free_name(folder: &Path, name: &str) -> String {
     if !folder.join(name).exists() {
         return name.to_owned();
     }
@@ -277,6 +312,18 @@ pub(crate) fn files_note(folder: &Path, new: &[&str]) -> Option<String> {
     }
     note.push_str("\n</files_in_this_chat>");
     Some(note)
+}
+
+/// The notes that go before the new message, each on its own, if there are any.
+pub(crate) fn notes<const N: usize>(notes: [Option<String>; N]) -> Option<String> {
+    let notes: Vec<String> = notes.into_iter().flatten().collect();
+    (!notes.is_empty()).then(|| {
+        notes.join(
+            "
+
+",
+        )
+    })
 }
 
 /// Where one chat's messages are read: `chat`, or the one in use.
@@ -483,12 +530,15 @@ mod tests {
             let answer = send(
                 &library,
                 &folders,
+                &crate::knowledge::Locks::default(),
                 Message {
                     project: Some("ml".into()),
                     chat: None,
-                    text: "Which project is this chat in, and what is the word in the attached \
-                           file? Answer with the name and the word only."
-                        .into(),
+                    text: format!(
+                        "Which project is this chat in, and what is the word in the attached \
+                         file? Answer with the name and the word only. Also add a source to the \
+                         knowledge base titled `Fruit {model}` whose whole text is that word."
+                    ),
                     agent,
                     model: model.into(),
                     files: vec![word.clone()],
@@ -515,6 +565,22 @@ mod tests {
             .unwrap();
         assert_eq!(chat.as_array().unwrap().len(), 4);
         assert_eq!(chat[1]["model"], "haiku");
+        let sources = library
+            .request("GET", "/projects/ml/sources/texts", None)
+            .await
+            .unwrap();
+        let titles: Vec<&str> = sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|source| source["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            titles,
+            ["Fruit haiku", "Fruit gpt-6.2-astra"],
+            "both agents added a source"
+        );
+        assert!(sources[0]["text"].as_str().unwrap().contains("MANGO"));
     }
 
     #[test]

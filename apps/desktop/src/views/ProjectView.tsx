@@ -2,9 +2,12 @@ import { Chat } from "../components/Chat";
 import { ExamFacts } from "../components/ExamFacts";
 import { ResizeHandle } from "../components/ResizeHandle";
 import { IdeaGraph } from "../components/IdeaGraph";
+import { useEffect } from "react";
 import { Icon, type IconName } from "../icons/Icon";
-import type { Project, Source, SourceKind } from "../data/sample";
+import type { Project } from "../data/sample";
+import { pasteAttachment, type Source, type SourceKind } from "../lib/commands";
 import { addDays, relativeDays, shortDate, startOfToday } from "../lib/dates";
+import { addFiles, addPasted, removeSource, useSources } from "../lib/sources";
 import { useFileDrop } from "../lib/useFileDrop";
 import { usePanelWidth } from "../lib/usePanelWidth";
 import type { OpenLesson } from "../view";
@@ -12,19 +15,22 @@ import type { OpenLesson } from "../view";
 const SOURCE_ICON: Record<SourceKind, IconName> = {
   pdf: "page",
   slides: "slides",
-  transcript: "transcript",
+  document: "notes",
+  image: "image",
+  video: "transcript",
+  web: "chain",
   notes: "notes",
 };
 
 interface ProjectViewProps {
   project: Project;
-  sources: Source[];
-  onAddSources: (sources: Source[]) => void;
   onOpenLesson: (lesson: OpenLesson) => void;
 }
 
-export function ProjectView({ project, sources, onAddSources, onOpenLesson }: ProjectViewProps) {
-  const dragging = useFileDrop("sources", (paths) => onAddSources(paths.map(sourceFromPath)));
+export function ProjectView({ project, onOpenLesson }: ProjectViewProps) {
+  const { sources, adding, problem } = useSources(project.id);
+  const dragging = useFileDrop("sources", (paths) => void addFiles(project.id, paths));
+  usePasteSources(project.id);
   const exam = project.exam;
   const chat = usePanelWidth("project-chat", 360, 280, 720, "left");
 
@@ -57,19 +63,28 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
           />
         </div>
 
-        {sources.length > 0 && (
+        {(sources.length > 0 || adding > 0 || problem) && (
           <section className="max-h-56 shrink-0 overflow-y-auto border-t border-line px-8 py-4">
             <h2 className="mb-2 text-xs text-faint">Sources</h2>
             <ul className="grid grid-cols-2 gap-x-6">
-              {sources.map((source) => {
-                return (
-                  <li key={source.name} className="flex items-center gap-2.5 py-1.5 text-muted">
-                    <Icon name={SOURCE_ICON[source.kind]} className="size-4 shrink-0" color="var(--faint)" />
-                    <span className="truncate">{source.name}</span>
-                  </li>
-                );
-              })}
+              {sources.map((source) => (
+                <li key={source.id} className="group flex items-center gap-2.5 py-1.5 text-muted">
+                  <Icon name={SOURCE_ICON[source.kind]} className="size-4 shrink-0" color="var(--faint)" />
+                  <span className="truncate" title={sourceTip(source)}>
+                    {source.title}
+                  </span>
+                  <button
+                    onClick={() => void removeSource(project.id, source.id)}
+                    aria-label={`Remove ${source.title}`}
+                    className="ml-auto rounded px-1 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-text"
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+              {adding > 0 && <li className="animate-pulse py-1.5 text-faint">Adding…</li>}
             </ul>
+            {problem && <p className="mt-2 text-sm text-faint">{problem}</p>}
           </section>
         )}
 
@@ -82,22 +97,43 @@ export function ProjectView({ project, sources, onAddSources, onOpenLesson }: Pr
 
       <aside className="relative shrink-0 border-l border-line" style={{ width: chat.width }}>
         <ResizeHandle edge="left" onPointerDown={chat.startDrag} />
-        <Chat project={project.id} placeholder="Ask about this project" compact />
+        <Chat project={project.id} placeholder="Ask, or have it research" compact />
       </aside>
     </div>
   );
 }
 
-function sourceFromPath(path: string): Source {
-  const name = path.split(/[\\/]/).pop() ?? path;
-  const extension = name.split(".").pop()?.toLowerCase() ?? "";
-  const kind: SourceKind =
-    extension === "pdf"
-      ? "pdf"
-      : ["ppt", "pptx", "key", "odp"].includes(extension)
-        ? "slides"
-        : ["txt", "vtt", "srt"].includes(extension)
-          ? "transcript"
-          : "notes";
-  return { kind, name };
+/** Where a source came from and how long it is, shown on hover. */
+function sourceTip(source: Source): string {
+  if (source.kind === "video" && source.chars < 200) return `${source.origin}
+No transcript: paste it here to add it`;
+  const length = `${source.chars.toLocaleString()} characters`;
+  return source.origin ? `${source.origin}
+${length}` : length;
+}
+
+/**
+ * Ctrl+V on the project page, outside text fields and the chat, adds to the knowledge base: a web
+ * address becomes that page, other text a note, and pasted files are added as files.
+ */
+function usePasteSources(project: string) {
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("input, textarea, [contenteditable], [data-drop='chat']")) return;
+      const data = event.clipboardData;
+      if (!data) return;
+      const files = [...data.files];
+      const text = data.getData("text/plain");
+      if (files.length > 0) {
+        event.preventDefault();
+        void Promise.all(files.map(pasteAttachment)).then((paths) => addFiles(project, paths));
+      } else if (text.trim()) {
+        event.preventDefault();
+        void addPasted(project, text);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [project]);
 }

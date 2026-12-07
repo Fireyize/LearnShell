@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     chat::{self, Folders, Sent},
+    knowledge::{self, Locks},
     library::Library,
 };
 
@@ -52,6 +53,7 @@ pub struct Prerequisite {
 pub async fn send(
     library: &Library,
     folders: &Folders,
+    locks: &Locks,
     request: Request,
     on_text: impl FnMut(&str),
 ) -> Result<Sent, String> {
@@ -77,7 +79,18 @@ pub async fn send(
         (None, Some(_)) => return Err("the lesson has started already".into()),
     };
     let folder = chat::chat_folder(&folders.chats, Some(&request.project));
-    let prompt = chat::prompt(earlier, text, chat::files_note(&folder, &[]).as_deref());
+    // The sources are laid out fresh unless the project chat's agent is changing them right now;
+    // then the lesson reads them as they are.
+    let lock = locks.of(&request.project);
+    let shelf = match lock.try_lock() {
+        Ok(_guard) => knowledge::lay_out(library, &folder, &request.project).await,
+        Err(_) => None,
+    };
+    let context = chat::notes([
+        shelf.as_ref().map(|shelf| knowledge::note(shelf, false)),
+        chat::files_note(&folder, &[]),
+    ]);
+    let prompt = chat::prompt(earlier, text, context.as_deref());
     let instructions = instructions(library, &request).await?;
     let reply = learnshell_agents::reply(
         &Turn {
@@ -87,6 +100,7 @@ pub async fn send(
             prompt: &prompt,
             folder: &folder,
             images: &[],
+            research: false,
         },
         on_text,
     )
@@ -248,7 +262,8 @@ mod tests {
                 agent,
                 model: model.into(),
             };
-            let opening = send(&library, &folders, request(None), |_| {})
+            let locks = crate::knowledge::Locks::default();
+            let opening = send(&library, &folders, &locks, request(None), |_| {})
                 .await
                 .unwrap();
             let text = opening.message["text"].as_str().unwrap();
@@ -257,7 +272,7 @@ mod tests {
                 "{agent:?} ended with a question: {text}"
             );
             assert!(
-                send(&library, &folders, request(None), |_| {})
+                send(&library, &folders, &locks, request(None), |_| {})
                     .await
                     .is_err(),
                 "a lesson starts only once"
@@ -265,6 +280,7 @@ mod tests {
             let reply = send(
                 &library,
                 &folders,
+                &locks,
                 request(Some("I don't know. My reasoning: no idea yet.")),
                 |_| {},
             )

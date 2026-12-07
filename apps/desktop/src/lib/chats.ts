@@ -13,6 +13,7 @@ import {
   type Prerequisite,
   type Sent,
 } from "./commands";
+import { reloadSources } from "./sources";
 import { noteWeek } from "./usage";
 
 export interface ChatState {
@@ -130,7 +131,10 @@ export function useChat(project: string | null) {
             onText,
           ),
         read,
-      ),
+        // A project chat's agent may have changed the knowledge base.
+      ).then(() => {
+        if (project) void reloadSources(project);
+      }),
     [key, project, chat, read],
   );
 

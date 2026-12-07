@@ -15,6 +15,7 @@ const ICONS = {
   slides: { lucide: L.Presentation, phosphor: P.PresentationChartIcon, emoji: "film-projector" },
   transcript: { lucide: L.Subtitles, phosphor: P.SubtitlesIcon, emoji: "studio-microphone" },
   notes: { lucide: L.NotebookPen, phosphor: P.NotePencilIcon, emoji: "memo" },
+  image: { lucide: L.Image, phosphor: P.ImageIcon, emoji: "page-facing-up" },
   brain: { lucide: L.Brain, phosphor: P.BrainIcon, emoji: "brain" },
   sigma: { lucide: L.Sigma, phosphor: P.SigmaIcon, emoji: "abacus" },
   chart: { lucide: L.ChartColumn, phosphor: P.ChartBarIcon, emoji: "bar-chart" },
